@@ -127,6 +127,12 @@ input[type=checkbox] { accent-color: var(--accent); margin: 0 6px 0 0; vertical-
 .st-out { color: #8a8a8a; }
 .pairsel { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; margin-bottom: 6px; }
 .pairsel label { font-size: 11px; color: var(--muted); }
+.triset { margin: 10px 0 4px; padding: 8px 10px; background: #f8f8f8; border: 1px solid var(--line); border-radius: 4px; }
+.trih { font-weight: 500; font-size: 12px; margin-bottom: 6px; }
+.triset .inline { flex-wrap: wrap; }
+.triset label { color: var(--muted); display: flex; align-items: center; gap: 4px; }
+.triset input { width: 62px; }
+.note.warn { color: #b3261e; }
 
 /* ---------- Canvas overlays */
 #zoombtns { position: absolute; right: 12px; bottom: 36px; display: flex; flex-direction: column; gap: 4px; }

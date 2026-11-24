@@ -378,6 +378,17 @@
       if (c.snap && c.snap.kind === 'anchor') {
         const q = T(c.snap.p);
         o.push(`<circle cx="${f(q.x)}" cy="${f(q.y)}" r="7" fill="none" stroke="${COL.sel}" stroke-width="1.5"/>`);
+      } else if (c.snap && c.snap.kind === 'perp') {
+        // Right-angle mark at the foot of the perpendicular, and the line it sits on.
+        const q = T(c.snap.p), A_ = T(c.snap.a), B_ = T(c.snap.b), F_ = T(c.snap.from);
+        const t = G.norm(G.sub(B_, A_)), nrm = G.norm(G.sub(F_, q));
+        const s = 9;
+        o.push(`<line x1="${f(A_.x)}" y1="${f(A_.y)}" x2="${f(B_.x)}" y2="${f(B_.y)}" stroke="${COL.sel}" stroke-opacity="0.5" stroke-width="3"/>`);
+        o.push(`<path d="M${f(q.x + t.x * s)} ${f(q.y + t.y * s)}L${f(q.x + t.x * s + nrm.x * s)} ${f(q.y + t.y * s + nrm.y * s)}L${f(q.x + nrm.x * s)} ${f(q.y + nrm.y * s)}" fill="none" stroke="${COL.sel}" stroke-width="1.5"/>`);
+        o.push(`<circle cx="${f(q.x)}" cy="${f(q.y)}" r="3.5" fill="${COL.sel}"/>`);
+      } else if (c.snap && c.snap.kind === 'hit') {
+        const q = T(c.snap.p);
+        o.push(`<circle cx="${f(q.x)}" cy="${f(q.y)}" r="5" fill="none" stroke="${COL.sel}" stroke-width="1.5"/><circle cx="${f(q.x)}" cy="${f(q.y)}" r="2" fill="${COL.sel}"/>`);
       } else if (c.snap && c.snap.kind === 'wall') {
         const q = T(c.snap.p);
         o.push(`<path d="M${f(q.x - 5)} ${f(q.y - 5)}l10 10M${f(q.x + 5)} ${f(q.y - 5)}l-10 10" stroke="${COL.sel}" stroke-width="1.5"/>`);

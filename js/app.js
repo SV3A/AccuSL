@@ -43,9 +43,9 @@
       hint: 'Click points to draw any outline. Click the first point, double-click or press Enter to finish. Shift: 45° steps. Esc cancels.' },
     { sep: true },
     { id: 'dim', label: 'Distance', key: 'd', icon: ic('<path d="M5 21 23 7"/><path d="M3.2 18.6l3.6 4.8M21.2 4.6l3.6 4.8"/><circle cx="5" cy="21" r="1.8" fill="#1565c0" stroke="none"/><circle cx="23" cy="7" r="1.8" fill="#1565c0" stroke="none"/>'),
-      hint: 'Click two points to measure a distance. Points snap to corners, sources and walls and stay attached.' },
+      hint: 'Click two points to measure. Snaps to corners, sources and walls (and stays attached), and to the perpendicular foot on nearby lines. Shift: straight sideways or up/down, stopping at walls.' },
     { id: 'angle', label: 'Angle', key: 'a', icon: ic('<path d="M24 22H5L19 7"/><path d="M12 22a8 8 0 0 0-2.3-5.6" stroke="#007a3d"/><circle cx="5" cy="22" r="1.8" fill="#1565c0" stroke="none"/>'),
-      hint: 'Click three points: first arm, vertex, second arm.' },
+      hint: 'Click three points: first arm, vertex, second arm. Shift: straight sideways or up/down from the previous point.' },
   ];
 
   function buildToolbar() {
@@ -61,6 +61,7 @@
     S.tool = id;
     S.preview = { tool: id, pts: [], mouse: null };
     S.snap = null;
+    S.guide = null;
     document.querySelectorAll('.tool').forEach((b) => b.classList.toggle('active', b.dataset.tool === id));
     const t = TOOLS.find((x) => x.id === id);
     $('#hint').textContent = t ? t.hint : '';
@@ -441,9 +442,63 @@
     select('room');
   }
 
+  // Line segments measurements can snap to: walls, object outlines, other measurements.
+  function snapSegments(excludeId) {
+    const p = P(), segs = [];
+    const V = p.room.vertices;
+    for (let i = 0; i < V.length && V.length >= 2; i++) segs.push([V[i], V[(i + 1) % V.length]]);
+    for (const o of p.objects) {
+      if (o.visible === false || o.id === excludeId) continue;
+      if (o.type === 'dim') { segs.push([M.resolvePt(p, o.a), M.resolvePt(p, o.b)]); continue; }
+      if (o.type === 'angle') { const b = M.resolvePt(p, o.b); segs.push([b, M.resolvePt(p, o.a)], [b, M.resolvePt(p, o.c)]); continue; }
+      if (o.type === 'listener' || (o.type === 'shape' && o.shape !== 'rect' && o.shape !== 'polygon')) continue;
+      const fp = M.footprint(o);
+      for (let i = 0; i < fp.length; i++) segs.push([fp[i], fp[(i + 1) % fp.length]]);
+    }
+    return segs;
+  }
+
+  // Snapping for measurement points. `from` is the point measured from (previous click / other end).
+  // Shift: straight horizontal / vertical from `from`, stopping on lines it crosses.
+  // Otherwise: anchors, the foot of the perpendicular from `from` onto a nearby line, walls, grid.
+  function measureSnap(w, from, e, excludeId) {
+    S.guide = null;
+    if (e.altKey) return { p: { x: w.x, y: w.y }, kind: 'free' };
+    const k = S.view.k;
+    if (from && e.shiftKey) {
+      const horiz = Math.abs(w.x - from.x) >= Math.abs(w.y - from.y);
+      const q = horiz ? { x: w.x, y: from.y } : { x: from.x, y: w.y };
+      S.guide = { p: from, horiz };
+      const far = horiz ? { x: from.x + 1, y: from.y } : { x: from.x, y: from.y + 1 };
+      let best = null, bd = 12 / k;
+      for (const [a, b] of snapSegments(excludeId)) {
+        const h = G.segSeg(from, far, a, b);
+        if (!h || h.u < -1e-6 || h.u > 1 + 1e-6) continue;
+        const d = G.dist(h.p, q);
+        if (d < bd) { bd = d; best = { p: h.p, kind: 'hit' }; }
+      }
+      if (best) return best;
+      return { p: snapFree(q, horiz ? 'y' : 'x', e), kind: 'grid' };
+    }
+    const base = snapPoint(w, { exclude: excludeId }, e);
+    if (from) {
+      const dAnchor = base.kind === 'anchor' ? G.dist(base.p, w) : Infinity;
+      let best = null, bd = Math.min(14 / k, dAnchor);
+      for (const [a, b] of snapSegments(excludeId)) {
+        const pr = G.project(from, a, b);
+        if (pr.t < -1e-6 || pr.t > 1 + 1e-6 || G.dist(pr.p, from) < 1e-6) continue;
+        const d = G.dist(pr.p, w);
+        if (d < bd) { bd = d; best = { p: pr.p, kind: 'perp', a, b, from }; }
+      }
+      if (best) return best;
+    }
+    return base;
+  }
+
   function measureClick(e, w) {
     const pv = S.preview;
-    const sp = snapPoint(w, {}, e);
+    const sp = measureSnap(w, pv.pts[pv.pts.length - 1], e);
+    S.guide = null;
     const pt = { x: sp.p.x, y: sp.p.y };
     if (sp.ref) pt.ref = sp.ref;
     pv.pts.push(pt);
@@ -543,16 +598,17 @@
         if (o) { const Wp = M.footprint(o); Wp[d.i] = q; M.setShapeVertices(o, Wp); }
       } else if (d.kind === 'pt') {
         const o = get(d.id);
-        const st = straight(d, w, e);
-        if (st) {
-          S.snap = null;
-          o[d.key] = snapFree(st.p, st.lock, e);
-        } else {
-          const sp = snapPoint(w, { exclude: d.id }, e);
-          S.snap = sp.kind !== 'grid' ? sp : null;
-          o[d.key] = { x: sp.p.x, y: sp.p.y };
-          if (sp.ref) o[d.key].ref = sp.ref;
-        }
+        // Measure relative to the other end (dims) or the vertex (angle arms).
+        const otherKey = o.type === 'dim' ? (d.key === 'a' ? 'b' : 'a') : d.key === 'b' ? null : 'b';
+        const from = otherKey ? M.resolvePt(p, o[otherKey]) : null;
+        let sp;
+        if (!from) {
+          const st = straight(d, w, e);
+          sp = st ? { p: snapFree(st.p, st.lock, e), kind: 'grid' } : snapPoint(w, { exclude: d.id }, e);
+        } else sp = measureSnap(w, from, e, d.id);
+        S.snap = sp.kind === 'grid' || sp.kind === 'free' ? null : sp;
+        o[d.key] = { x: sp.p.x, y: sp.p.y };
+        if (sp.ref) o[d.key].ref = sp.ref;
       } else if (d.kind === 'movePts') {
         const o = get(d.id);
         const st = straight(d, w, e);
@@ -575,7 +631,13 @@
       if (S.sel === 'room' && p.room.vertices.some((v) => G.dist(v, w) < 8 / k)) cur = 'move';
       svg.style.cursor = S.space ? 'grab' : cur;
       if (hv !== S.hover) { S.hover = hv; req(); }
-    } else if (['room', 'outline', 'shape', 'dim', 'angle'].includes(S.tool)) {
+    } else if (S.tool === 'dim' || S.tool === 'angle') {
+      const pts = S.preview.pts;
+      const sp = measureSnap(w, pts[pts.length - 1], e);
+      S.snap = sp.kind === 'grid' || sp.kind === 'free' ? null : sp;
+      S.preview.mouse = sp.p;
+      req();
+    } else if (['room', 'outline', 'shape'].includes(S.tool)) {
       let sp = snapPoint(w, S.tool === 'room' ? { noObjects: true, noWalls: true } : {}, e);
       if ((S.tool === 'room' || S.tool === 'outline') && e.shiftKey && S.preview.pts.length) sp = { p: constrain45(S.preview.pts[S.preview.pts.length - 1], sp.p), kind: 'grid' };
       S.snap = sp.kind === 'grid' || sp.kind === 'free' ? null : sp;
@@ -1166,6 +1228,14 @@
         ['Acoustic centre vs ear', `${fmt(t.earDA, 1)} / ${fmt(t.earDB, 1)} cm`],
       ];
       h.push(`<table class="kv">${rows.map(([l, v]) => `<tr><td class="l">${l}</td><td class="r">${v}</td></tr>`).join('')}</table>`);
+      const tt = p.settings.tri || {};
+      const outside = [t.a, t.b].filter((s) => p.room.vertices.length >= 3 && M.footprint(s).some((q) => !G.pointInPoly(q, p.room.vertices) && G.distPolyEdge(q, p.room.vertices) > 0.5));
+      h.push(`<div class="triset"><div class="trih">Place speakers</div>
+        <div class="inline"><label>Side <input type="text" class="num" id="triSide" value="${fmt(tt.side || t.dA, 1)}"></label> cm
+        <label>Angle <input type="text" class="num" id="triAng" value="${fmt(tt.angle || 60, 1)}"></label>°
+        <button data-act="tri">Apply</button></div>
+        <p class="note">Moves ${R.esc(t.a.name)} and ${R.esc(t.b.name)} so that each acoustic centre is <i>side</i> from the listener's ear (in plan), symmetric about the direction the listener faces, and aims them at the listener. At 60° the triangle is equilateral, so the spacing equals the side. The listener stays put.</p>
+        ${outside.length ? `<p class="note warn">${outside.map((s) => R.esc(s.name)).join(' and ')} ${outside.length > 1 ? 'extend' : 'extends'} outside the room.</p>` : ''}</div>`);
       h.push('<p class="note">Toe-in is measured from the normal of the line between the speakers. 0° axis vs ear means the speaker points straight at the listener; positive values point to the listener\'s left of the ear.</p>');
     } else h.push('<div class="empty">Add two speakers and a listener.</div>');
     h.push('</div>');
@@ -1211,6 +1281,31 @@
     P().settings.pair[k] = e.target.value;
     commit();
     changed();
+  });
+  // Place the triangle's speakers at a given distance and included angle from the listener.
+  function placeTriangle() {
+    const t = S.an && S.an.triangle;
+    if (!t) return;
+    const side = evalExpr($('#triSide').value), ang = evalExpr($('#triAng').value);
+    if (!(side > 0)) { $('#triSide').classList.add('err'); return; }
+    if (!(ang > 0 && ang < 180)) { $('#triAng').classList.add('err'); return; }
+    const l = t.l, F = G.dir(l.yaw);
+    for (const [s, sign] of [[t.a, 1], [t.b, -1]]) {
+      const src = G.add(l, G.mul(G.rot(F, (sign * ang) / 2), side));
+      s.yaw = G.normDeg(G.angleOf(G.sub(l, src)));
+      const Fs = G.dir(s.yaw);
+      s.x = src.x - Fs.x * (s.d / 2);
+      s.y = src.y - Fs.y * (s.d / 2);
+    }
+    P().settings.tri = { side, angle: ang };
+    commit();
+    changed();
+  }
+  $('#pane-analysis').addEventListener('click', (e) => {
+    if (e.target.closest('[data-act=tri]')) placeTriangle();
+  });
+  $('#pane-analysis').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.target.id === 'triSide' || e.target.id === 'triAng')) { e.preventDefault(); placeTriangle(); }
   });
   $('#pane-analysis').addEventListener('mouseover', (e) => {
     const tr = e.target.closest('[data-key]');
