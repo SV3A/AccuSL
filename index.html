@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Room Treatment Planner</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header id="toolbar">
+  <div id="tools"></div>
+  <div class="spacer"></div>
+  <div id="actions">
+    <button class="act icon" data-action="undo" title="Undo (Ctrl+Z)">&#x21B6;</button>
+    <button class="act icon" data-action="redo" title="Redo (Ctrl+Shift+Z)">&#x21B7;</button>
+    <span class="asep"></span>
+    <button class="act" data-action="new" title="New project">New</button>
+    <button class="act" data-action="example" title="Load the example room">Example</button>
+    <button class="act" data-action="open" title="Open a saved project (Ctrl+O)">Open…</button>
+    <button class="act" data-action="save" title="Save project as JSON (Ctrl+S)">Save</button>
+    <button class="act primary" data-action="export" title="Export a to-scale SVG drawing">Export SVG</button>
+  </div>
+</header>
+<main>
+  <aside id="algebra">
+    <div class="panel-head">Objects</div>
+    <div id="objlist"></div>
+  </aside>
+  <section id="view">
+    <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
+    <div id="zoombtns">
+      <button data-zoom="in" title="Zoom in">+</button>
+      <button data-zoom="out" title="Zoom out">&minus;</button>
+      <button data-zoom="fit" title="Fit room (F)">&#x2302;</button>
+    </div>
+    <div id="status"><span id="coords"></span><span id="hint"></span></div>
+  </section>
+  <aside id="props">
+    <div class="tabs">
+      <button data-tab="object" class="on">Object</button>
+      <button data-tab="view">View</button>
+      <button data-tab="analysis">Analysis</button>
+    </div>
+    <div class="pane" id="pane-object"></div>
+    <div class="pane" id="pane-view" hidden></div>
+    <div class="pane" id="pane-analysis" hidden></div>
+  </aside>
+</main>
+<input type="file" id="fileinput" accept=".json,application/json" hidden>
+<script src="js/geom.js"></script>
+<script src="js/model.js"></script>
+<script src="js/analysis.js"></script>
+<script src="js/render.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

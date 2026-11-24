@@ -1,0 +1,233 @@
+// Object types, footprints, anchors and the default project.
+// Every object carries full 3D data: x, y = plan centre; z = bottom height above floor;
+// w = width (across), d = depth (along facing), h = height; yaw = facing direction in degrees
+// (0 = +x, counter-clockwise). Listener z is ear height.
+(function (RA) {
+  'use strict';
+  const G = RA.geom;
+  const M = (RA.model = {});
+
+  M.TYPES = {
+    speaker: { label: 'Speaker', def: { w: 20, d: 25, h: 35, z: 85, yaw: 0, tweeter: 25, hDisp: 90, vDisp: 60, aim: false, absorber: false } },
+    listener: { label: 'Listener', def: { z: 115, yaw: 0, r: 9, absorber: false } },
+    desk: { label: 'Desk', def: { w: 140, d: 70, h: 75, z: 0, yaw: 0, absorber: false } },
+    panel: { label: 'Panel', def: { w: 60, d: 10, h: 120, z: 60, yaw: 0, absorber: true } },
+    trap: { label: 'Corner trap', def: { w: 30, d: 30, h: 200, z: 0, yaw: 0, shape: 'rect', absorber: true } },
+    cloud: { label: 'Cloud', def: { w: 120, d: 120, h: 10, z: 230, yaw: 0, absorber: true } },
+    rug: { label: 'Rug', def: { w: 200, d: 140, h: 1, z: 0, yaw: 0, absorber: true } },
+    box: { label: 'Box', def: { w: 50, d: 50, h: 50, z: 0, yaw: 0, absorber: false } },
+    dim: { label: 'Distance', def: {} },
+    angle: { label: 'Angle', def: {} },
+  };
+
+  // Property fields shown in the properties panel: [key, label, unit, kind]
+  const P = (k, l, u, kind) => ({ k, l, u: u || '', kind: kind || 'num' });
+  const pos = [P('x', 'X', 'cm'), P('y', 'Y', 'cm')];
+  M.FIELDS = {
+    speaker: [...pos, P('z', 'Bottom height', 'cm'), P('yaw', 'Facing', '°'), P('w', 'Width', 'cm'), P('d', 'Depth', 'cm'), P('h', 'Height', 'cm'),
+      P('tweeter', 'Acoustic centre above bottom', 'cm'), P('hDisp', 'Horizontal dispersion', '°'), P('vDisp', 'Vertical dispersion', '°'), P('aim', 'Keep aimed at listener', '', 'bool')],
+    listener: [...pos, P('z', 'Ear height', 'cm'), P('yaw', 'Facing', '°'), P('r', 'Head radius', 'cm')],
+    desk: [...pos, P('z', 'Bottom height', 'cm'), P('yaw', 'Facing', '°'), P('w', 'Width', 'cm'), P('d', 'Depth', 'cm'), P('h', 'Height', 'cm'), P('absorber', 'Absorbs', '', 'bool')],
+    panel: [...pos, P('z', 'Bottom height', 'cm'), P('yaw', 'Facing', '°'), P('w', 'Length', 'cm'), P('d', 'Thickness', 'cm'), P('h', 'Height', 'cm'), P('absorber', 'Absorbs', '', 'bool')],
+    trap: [...pos, P('z', 'Bottom height', 'cm'), P('yaw', 'Facing', '°'), P('w', 'Width', 'cm'), P('d', 'Depth', 'cm'), P('h', 'Height', 'cm'),
+      P('shape', 'Shape', '', 'select:rect,triangle'), P('absorber', 'Absorbs', '', 'bool')],
+    cloud: [...pos, P('z', 'Bottom height', 'cm'), P('yaw', 'Rotation', '°'), P('w', 'Width', 'cm'), P('d', 'Depth', 'cm'), P('h', 'Thickness', 'cm'), P('absorber', 'Absorbs', '', 'bool')],
+    rug: [...pos, P('yaw', 'Rotation', '°'), P('w', 'Width', 'cm'), P('d', 'Depth', 'cm'), P('h', 'Thickness', 'cm'), P('absorber', 'Absorbs', '', 'bool')],
+    box: [...pos, P('z', 'Bottom height', 'cm'), P('yaw', 'Facing', '°'), P('w', 'Width', 'cm'), P('d', 'Depth', 'cm'), P('h', 'Height', 'cm'), P('absorber', 'Absorbs', '', 'bool')],
+    dim: [],
+    angle: [],
+  };
+
+  M.isSolid = (o) => o.type !== 'dim' && o.type !== 'angle';
+  M.hasYaw = (o) => M.isSolid(o);
+
+  M.frame = (o) => {
+    const F = G.dir(o.yaw || 0);
+    return { F, U: { x: F.y, y: -F.x } }; // U = F rotated -90° (to the right of facing)
+  };
+  M.local = (o, u, v) => {
+    const { F, U } = M.frame(o);
+    return { x: o.x + U.x * u + F.x * v, y: o.y + U.y * u + F.y * v };
+  };
+
+  M.footprint = (o) => {
+    if (o.type === 'listener') {
+      const out = [];
+      for (let i = 0; i < 20; i++) out.push(G.add(o, G.mul(G.dir(i * 18), o.r)));
+      return out;
+    }
+    const w = o.w / 2, d = o.d / 2;
+    if (o.type === 'trap' && o.shape === 'triangle') return [M.local(o, -w, -d), M.local(o, w, -d), M.local(o, -w, d)];
+    return [M.local(o, -w, -d), M.local(o, w, -d), M.local(o, w, d), M.local(o, -w, d)];
+  };
+
+  // Acoustic source (speaker) or ear point (listener) in 3D.
+  M.source = (o) => {
+    if (o.type === 'speaker') {
+      const p = M.local(o, 0, o.d / 2);
+      return { x: p.x, y: p.y, z: o.z + o.tweeter };
+    }
+    return { x: o.x, y: o.y, z: o.z };
+  };
+
+  // Snap anchors on an object: [{key, p}]
+  M.anchors = (o, project) => {
+    if (o.type === 'dim' || o.type === 'angle') {
+      return ['a', 'b', 'c'].filter((k) => o[k]).map((k) => ({ key: k, p: M.resolvePt(project, o[k]) }));
+    }
+    const out = [{ key: 'c', p: { x: o.x, y: o.y } }];
+    if (o.type === 'speaker') out.push({ key: 's', p: M.source(o) });
+    if (o.type !== 'listener') M.footprint(o).forEach((p, i) => out.push({ key: 'v' + i, p }));
+    if (M.isSolid(o) && o.type !== 'listener') out.push({ key: 'f', p: M.local(o, 0, o.d / 2) }, { key: 'b', p: M.local(o, 0, -o.d / 2) });
+    return out;
+  };
+
+  M.anchorPoint = (project, ref) => {
+    if (!ref) return null;
+    if (ref.id === 'room') {
+      const v = project.room.vertices[+ref.key.slice(1)];
+      return v ? { x: v.x, y: v.y } : null;
+    }
+    const o = project.objects.find((x) => x.id === ref.id);
+    if (!o) return null;
+    const a = M.anchors(o, project).find((x) => x.key === ref.key);
+    return a ? { x: a.p.x, y: a.p.y } : null;
+  };
+
+  // Points of dims/angles may be attached to an anchor; fall back to stored coords.
+  M.resolvePt = (project, pt) => {
+    if (pt.ref) {
+      const p = M.anchorPoint(project, pt.ref);
+      if (p) return p;
+    }
+    return { x: pt.x, y: pt.y };
+  };
+
+  let counter = 1;
+  M.newId = () => 'o' + counter++;
+  M.syncIds = (project) => {
+    for (const o of project.objects) {
+      const n = parseInt(String(o.id).slice(1), 10);
+      if (n >= counter) counter = n + 1;
+    }
+  };
+
+  M.uniqueName = (project, base) => {
+    const names = new Set(project.objects.map((o) => o.name));
+    let i = 1;
+    while (names.has(base + ' ' + i)) i++;
+    return base + ' ' + i;
+  };
+
+  M.create = (project, type, props) => {
+    const o = Object.assign({ id: M.newId(), type, name: M.uniqueName(project, M.TYPES[type].label), visible: true }, JSON.parse(JSON.stringify(M.TYPES[type].def)), props || {});
+    return o;
+  };
+
+  M.wallName = (room, i) => (room.wallNames && room.wallNames[i]) || 'Wall ' + (i + 1);
+
+  M.DEFAULT_SETTINGS = {
+    grid: true, axes: true, snapGrid: true, gridStep: 5, snapWalls: true, labels: true,
+    wallDims: true, liveDims: true, cones: true, refl: true, reflCeil: true, reflFloor: false,
+    reflLabels: true, hideCovered: false, hideOutside: false, triangle: true, direct: false,
+    pair: { a: '', b: '', l: '' },
+  };
+
+  M.normalize = (project) => {
+    project.version = 1;
+    project.units = 'cm';
+    project.room = project.room || { vertices: [], height: 250 };
+    project.room.height = project.room.height || 250;
+    project.room.wallNames = project.room.wallNames || [];
+    project.objects = project.objects || [];
+    project.settings = Object.assign({}, M.DEFAULT_SETTINGS, project.settings || {});
+    project.settings.pair = Object.assign({ a: '', b: '', l: '' }, project.settings.pair || {});
+    for (const o of project.objects) {
+      const t = M.TYPES[o.type];
+      if (!t) continue;
+      for (const k in t.def) if (o[k] === undefined) o[k] = t.def[k];
+      if (o.visible === undefined) o.visible = true;
+      if (!o.id) o.id = M.newId();
+      if (!o.name) o.name = M.uniqueName(project, t.label);
+    }
+    M.syncIds(project);
+    return project;
+  };
+
+  // Place a rectangular / triangular object into polygon corner i. Returns {x, y, yaw} or null.
+  M.cornerPlacement = (room, i, o) => {
+    const V = room.vertices, n = V.length;
+    const c = V[i];
+    const t1 = G.norm(G.sub(V[(i + 1) % n], c));
+    const t2 = G.norm(G.sub(V[(i - 1 + n) % n], c));
+    let U = t1, F = t2;
+    if (G.cross(t1, t2) < 0) { U = t2; F = t1; }
+    const centre = G.add(c, G.add(G.mul(U, o.w / 2), G.mul(F, o.d / 2)));
+    if (!G.pointInPoly(centre, V)) return null;
+    return { x: centre.x, y: centre.y, yaw: G.normDeg(G.angleOf(F)) };
+  };
+
+  // Put an object flat against wall i at tangential parameter t (0..1). Returns {x, y, yaw}.
+  M.wallPlacement = (room, i, t, o) => {
+    const V = room.vertices, n = V.length;
+    const a = V[i], b = V[(i + 1) % n];
+    const N = G.inwardNormals(V)[i];
+    const p = G.add(a, G.mul(G.sub(b, a), t));
+    const c = G.add(p, G.mul(N, o.d / 2));
+    return { x: c.x, y: c.y, yaw: G.normDeg(G.angleOf(N)) };
+  };
+
+  M.aimAt = (o, target) => {
+    const s = M.source(o);
+    o.yaw = G.normDeg(G.angleOf(G.sub(target, s)));
+    // Re-centre so the source stays where it was after rotation.
+    const F = G.dir(o.yaw);
+    o.x = s.x - F.x * (o.d / 2);
+    o.y = s.y - F.y * (o.d / 2);
+  };
+
+  // Based on the example drawing: 401 x 241 cm with a 72 cm deep niche.
+  M.defaultProject = () => {
+    const p = M.normalize({
+      name: 'Listening room',
+      room: {
+        height: 250,
+        vertices: [{ x: 0, y: 0 }, { x: 170, y: 0 }, { x: 170, y: 72 }, { x: 401, y: 72 }, { x: 401, y: 313 }, { x: 0, y: 313 }],
+        wallNames: ['Niche back', 'Niche side', 'Right wall', 'Front wall', 'Left wall', 'Rear wall'],
+      },
+      objects: [],
+    });
+    const add = (type, props) => {
+      const o = M.create(p, type, props);
+      p.objects.push(o);
+      return o;
+    };
+    const lis = add('listener', { name: 'Listener', x: 274.5, y: 192.5, z: 115, yaw: 0 });
+    const sl = add('speaker', { name: 'Speaker L', w: 18, d: 24, h: 30, z: 95, tweeter: 22 });
+    const sr = add('speaker', { name: 'Speaker R', w: 18, d: 24, h: 30, z: 95, tweeter: 22 });
+    // Place sources, then aim at the listener.
+    for (const [s, y] of [[sl, 251.5], [sr, 133.5]]) {
+      s.yaw = 180;
+      s.x = 376.7 + s.d / 2;
+      s.y = y;
+      M.aimAt(s, lis);
+    }
+    const panel = (name, wall, t, w) => {
+      const o = add('panel', { name, w, d: 10, h: 120, z: 60 });
+      Object.assign(o, M.wallPlacement(p.room, wall, t, o));
+      return o;
+    };
+    // Side walls: centre 85 cm from front, i.e. 52..118 cm.
+    panel('Side panel L', 4, (401 - 316) / 401, 66);
+    panel('Side panel R', 2, (316 - 170) / 231, 66);
+    panel('Front panel', 3, 0.5, 66);
+    panel('Rear panel', 5, 1 - (192.5 / 313), 120);
+    for (const [name, i] of [['Trap front L', 4], ['Trap front R', 3], ['Trap rear L', 5], ['Trap niche', 0]]) {
+      const o = add('trap', { name, w: 30, d: 30, h: 200, z: 0 });
+      Object.assign(o, M.cornerPlacement(p.room, i, o));
+    }
+    add('cloud', { name: 'Cloud', x: 311, y: 192.5, w: 120, d: 120, h: 8, z: 232 });
+    p.settings.pair = { a: sl.id, b: sr.id, l: lis.id };
+    return p;
+  };
+})((window.RA = window.RA || {}));

@@ -1,0 +1,454 @@
+// SVG renderer. The same code draws the interactive view and the exported SVG.
+(function (RA) {
+  'use strict';
+  const G = RA.geom, M = RA.model;
+  const R = (RA.render = {});
+
+  const COL = {
+    wall: '#2b2b2b', roomFill: 'rgba(153,51,0,0.045)', sel: '#6557d2', grid: '#efefef', gridMajor: '#d9d9d9',
+    axis: '#6b6b6b', text: '#4a4945', textSoft: '#7a7974', point: '#1565c0', covered: '#2e7d32',
+  };
+  const STYLE = {
+    speaker: ['#f1efe8', '#3f3e3a'], listener: ['#eeedfe', '#534ab7'], desk: ['#f4eee6', '#8a6d4b'],
+    panel: ['#e1f5ee', '#0f6e56'], trap: ['#faece7', '#993c1d'], cloud: ['rgba(83,74,183,0.035)', '#52514e'],
+    rug: ['rgba(140,110,180,0.07)', '#9b8bbf'], box: ['#efefef', '#777774'],
+  };
+  const SPK = ['#d0661c', '#2f6db5', '#8e44ad', '#16a085', '#c0392b', '#6d6d6d'];
+  R.COL = COL; R.STYLE = STYLE; R.speakerColor = (i) => SPK[i % SPK.length];
+
+  const f = (n) => Math.round(n * 10) / 10;
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  R.esc = esc;
+  const FONT = 'font-family="Roboto, -apple-system, Segoe UI, Helvetica, Arial, sans-serif"';
+  const fmt = (n, d) => (Math.abs(n) < 1e-9 ? 0 : n).toFixed(d === undefined ? 1 : d).replace(/\.0+$/, '');
+  R.fmt = fmt;
+
+  const txt = (x, y, s, o) => {
+    o = o || {};
+    const halo = o.halo === false ? '' : ' stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke"';
+    return `<text x="${f(x)}" y="${f(y)}" font-size="${o.size || 12}" fill="${o.color || COL.text}" text-anchor="${o.anchor || 'middle'}"` +
+      `${o.weight ? ` font-weight="${o.weight}"` : ''}${o.baseline ? ` dominant-baseline="${o.baseline}"` : ''}${halo}>${esc(s)}</text>`;
+  };
+
+  R.scene = function (c) {
+    const P = c.project, st = P.settings, v = c.view, k = v.k, W = c.W, H = c.H, ex = !!c.exportMode;
+    const an = c.analysis || { refl: [] };
+    const T = (p) => ({ x: W / 2 + (p.x - v.cx) * k, y: H / 2 - (p.y - v.cy) * k });
+    const pts = (arr) => arr.map((p) => { const q = T(p); return f(q.x) + ',' + f(q.y); }).join(' ');
+    const room = P.room, V = room.vertices;
+    const hasRoom = V.length >= 3;
+    const N = hasRoom ? G.inwardNormals(V) : [];
+    const o = [];
+    const objs = P.objects.filter((x) => x.visible !== false);
+    const byType = (t) => objs.filter((x) => x.type === t);
+    const speakers = byType('speaker');
+    const spkIndex = new Map(speakers.map((s, i) => [s.id, i]));
+
+    o.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="#fff"/>`);
+
+    // ---- Grid & axes (GeoGebra style)
+    if ((st.grid && !ex) || (ex && c.exportGrid)) {
+      const major = G.nice(70 / k);
+      const m = major / Math.pow(10, Math.floor(Math.log10(major)));
+      const minor = major / (m === 2 ? 4 : 5);
+      const x0 = v.cx - W / 2 / k, x1 = v.cx + W / 2 / k, y0 = v.cy - H / 2 / k, y1 = v.cy + H / 2 / k;
+      const g1 = [], g2 = [];
+      if (minor * k >= 6) {
+        for (let x = Math.ceil(x0 / minor) * minor; x <= x1; x += minor) { const sx = Math.round(T({ x, y: 0 }).x) + 0.5; g1.push(`M${sx} 0V${H}`); }
+        for (let y = Math.ceil(y0 / minor) * minor; y <= y1; y += minor) { const sy = Math.round(T({ x: 0, y }).y) + 0.5; g1.push(`M0 ${sy}H${W}`); }
+      }
+      for (let x = Math.ceil(x0 / major) * major; x <= x1; x += major) { const sx = Math.round(T({ x, y: 0 }).x) + 0.5; g2.push(`M${sx} 0V${H}`); }
+      for (let y = Math.ceil(y0 / major) * major; y <= y1; y += major) { const sy = Math.round(T({ x: 0, y }).y) + 0.5; g2.push(`M0 ${sy}H${W}`); }
+      o.push(`<path d="${g1.join('')}" stroke="${COL.grid}" stroke-width="1" fill="none" shape-rendering="crispEdges"/>`);
+      o.push(`<path d="${g2.join('')}" stroke="${COL.gridMajor}" stroke-width="1" fill="none" shape-rendering="crispEdges"/>`);
+      if (st.axes) {
+        const O = T({ x: 0, y: 0 });
+        const ax = Math.round(Math.min(Math.max(O.y, 0), H)) + 0.5, ay = Math.round(Math.min(Math.max(O.x, 0), W)) + 0.5;
+        o.push(`<path d="M0 ${ax}H${W}M${ay} 0V${H}" stroke="${COL.axis}" stroke-width="1" fill="none" shape-rendering="crispEdges"/>`);
+        const lab = [];
+        const ly = Math.min(Math.max(O.y + 15, 14), H - 22);
+        const lx = Math.min(Math.max(O.x - 5, 34), W - 4);
+        const dec = major < 1 ? 1 : 0;
+        for (let x = Math.ceil(x0 / major) * major; x <= x1; x += major) {
+          if (Math.abs(x) < major / 1000) continue;
+          lab.push(txt(T({ x, y: 0 }).x, ly, fmt(x, dec), { size: 11, color: '#555' }));
+        }
+        for (let y = Math.ceil(y0 / major) * major; y <= y1; y += major) {
+          if (Math.abs(y) < major / 1000) continue;
+          lab.push(txt(lx, T({ x: 0, y }).y + 4, fmt(y, dec), { size: 11, color: '#555', anchor: 'end' }));
+        }
+        lab.push(txt(Math.min(Math.max(O.x - 5, 10), W - 4), Math.min(Math.max(O.y + 15, 14), H - 22), '0', { size: 11, color: '#555', anchor: 'end' }));
+        o.push(`<g ${FONT}>${lab.join('')}</g>`);
+      }
+    }
+
+    // ---- Room
+    if (hasRoom) {
+      o.push(`<defs><clipPath id="roomclip"><polygon points="${pts(V)}"/></clipPath></defs>`);
+      o.push(`<polygon points="${pts(V)}" fill="${COL.roomFill}" stroke="none"/>`);
+    }
+
+    // ---- Dispersion cones
+    if (st.cones && hasRoom) {
+      const bb = G.bbox(V);
+      const Rr = Math.hypot(bb.w, bb.h) * 1.3;
+      const g = [];
+      for (const s of speakers) {
+        const col = SPK[spkIndex.get(s.id) % SPK.length];
+        const S = M.source(s);
+        const half = Math.min(179.5, s.hDisp / 2);
+        const arc = [S];
+        for (let i = 0; i <= 24; i++) arc.push(G.add(S, G.mul(G.dir(s.yaw - half + (2 * half * i) / 24), Rr)));
+        g.push(`<polygon points="${pts(arc)}" fill="${col}" fill-opacity="0.035" stroke="none"/>`);
+        const e1 = T(G.add(S, G.mul(G.dir(s.yaw - half), Rr))), e2 = T(G.add(S, G.mul(G.dir(s.yaw + half), Rr))), s0 = T(S);
+        g.push(`<path d="M${f(e1.x)} ${f(e1.y)}L${f(s0.x)} ${f(s0.y)}L${f(e2.x)} ${f(e2.y)}" fill="none" stroke="${col}" stroke-opacity="0.45" stroke-width="0.8" stroke-dasharray="6 4"/>`);
+        const ax = T(G.add(S, G.mul(G.dir(s.yaw), Rr)));
+        g.push(`<line x1="${f(s0.x)}" y1="${f(s0.y)}" x2="${f(ax.x)}" y2="${f(ax.y)}" stroke="${col}" stroke-opacity="0.6" stroke-width="0.8" stroke-dasharray="1 3"/>`);
+      }
+      o.push(`<g clip-path="url(#roomclip)">${g.join('')}</g>`);
+    }
+
+    // ---- Objects (floor level first)
+    const label = (ob, sx, sy) => {
+      if (!st.labels) return '';
+      return txt(sx, sy, ob.name, { size: 11, color: COL.textSoft });
+    };
+    const drawSolid = (ob) => {
+      const [fill, stroke] = STYLE[ob.type];
+      const fp = M.footprint(ob);
+      const g = [];
+      if (ob.type === 'listener') {
+        const C = T(ob), r = Math.max(5, ob.r * k);
+        const F = G.dir(ob.yaw);
+        const nose = [G.add(ob, G.mul(G.rot(F, 28), ob.r * 0.95)), G.add(ob, G.mul(F, ob.r * 1.6)), G.add(ob, G.mul(G.rot(F, -28), ob.r * 0.95))];
+        const sc = Math.max(1, 5 / (ob.r * k));
+        const nose2 = sc > 1 ? nose.map((p) => G.add(ob, G.mul(G.sub(p, ob), sc))) : nose;
+        g.push(`<polygon points="${pts(nose2)}" fill="${stroke}" stroke="none"/>`);
+        g.push(`<circle cx="${f(C.x)}" cy="${f(C.y)}" r="${f(r)}" fill="${fill}" stroke="${stroke}" stroke-width="1"/>`);
+        g.push(`<circle cx="${f(C.x)}" cy="${f(C.y)}" r="2.5" fill="${stroke}"/>`);
+        g.push(label(ob, C.x + r + 6, C.y - r - 2).replace('text-anchor="middle"', 'text-anchor="start"'));
+        return g.join('');
+      }
+      const dash = ob.type === 'cloud' ? ' stroke-dasharray="6 4"' : ob.type === 'rug' ? ' stroke-dasharray="3 3"' : '';
+      g.push(`<polygon points="${pts(fp)}" fill="${fill}" stroke="${stroke}" stroke-width="${ob.type === 'cloud' ? 1 : 0.75}"${dash}/>`);
+      if (ob.type === 'speaker') {
+        const a = T(M.local(ob, -ob.w / 2, ob.d / 2)), b = T(M.local(ob, ob.w / 2, ob.d / 2));
+        g.push(`<line x1="${f(a.x)}" y1="${f(a.y)}" x2="${f(b.x)}" y2="${f(b.y)}" stroke="${stroke}" stroke-width="2.5" stroke-linecap="round"/>`);
+        const s = T(M.source(ob));
+        g.push(`<circle cx="${f(s.x)}" cy="${f(s.y)}" r="2.5" fill="${SPK[spkIndex.get(ob.id) % SPK.length]}"/>`);
+      }
+      if (ob.type === 'desk' || ob.type === 'box') {
+        const a = T(M.local(ob, -ob.w / 2, ob.d / 2 - Math.min(4, ob.d / 6))), b = T(M.local(ob, ob.w / 2, ob.d / 2 - Math.min(4, ob.d / 6)));
+        g.push(`<line x1="${f(a.x)}" y1="${f(a.y)}" x2="${f(b.x)}" y2="${f(b.y)}" stroke="${stroke}" stroke-width="0.5"/>`);
+      }
+      const sp = fp.map(T);
+      const bb = G.bbox(sp);
+      g.push(label(ob, (bb.x0 + bb.x1) / 2, bb.y0 - 5));
+      return g.join('');
+    };
+    for (const t of ['rug', 'desk', 'box', 'trap', 'panel']) for (const ob of byType(t)) o.push(drawSolid(ob));
+
+    // ---- Walls on top of floor objects
+    if (hasRoom) o.push(`<polygon points="${pts(V)}" fill="none" stroke="${COL.wall}" stroke-width="2.5" stroke-linejoin="miter"/>`);
+    if (c.sel === 'room' && !ex) o.push(`<polygon points="${pts(V)}" fill="none" stroke="${COL.sel}" stroke-opacity="0.35" stroke-width="8"/>`);
+
+    // Wall dimensions
+    if (st.wallDims && hasRoom) {
+      const g = [];
+      for (let i = 0; i < V.length; i++) {
+        const a = V[i], b = V[(i + 1) % V.length];
+        const L = G.dist(a, b);
+        if (L * k < 24) continue;
+        const m = T(G.mid(a, b));
+        const nn = N[i];
+        const out = { x: -nn.x, y: nn.y }; // outward, screen coords
+        const vert = Math.abs(nn.x) > 0.7;
+        const anchor = vert ? (out.x > 0 ? 'start' : 'end') : 'middle';
+        const nm = room.wallNames && room.wallNames[i];
+        const bx = m.x + out.x * (vert ? 8 : 14), by = m.y + out.y * 14 + 4;
+        g.push(txt(bx, by, fmt(L), { size: 11, color: COL.textSoft, anchor }));
+        if (nm && !ex) g.push(txt(bx, vert ? by + 13 : by + out.y * 13, nm, { size: 10, color: '#a3a29d', anchor }));
+      }
+      o.push(`<g ${FONT}>${g.join('')}</g>`);
+    }
+
+    // ---- Listening triangle / direct paths
+    const tri = an.triangle;
+    if (st.direct) {
+      const lis = byType('listener');
+      for (const s of speakers) for (const l of lis) {
+        const a = T(M.source(s)), b = T(l);
+        o.push(`<line x1="${f(a.x)}" y1="${f(a.y)}" x2="${f(b.x)}" y2="${f(b.y)}" stroke="#999" stroke-width="0.75"/>`);
+      }
+    }
+    if (st.triangle && tri) {
+      const A_ = T(tri.SA), B_ = T(tri.SB), L_ = T(tri.L);
+      o.push(`<polygon points="${f(A_.x)},${f(A_.y)} ${f(B_.x)},${f(B_.y)} ${f(L_.x)},${f(L_.y)}" fill="none" stroke="#52514e" stroke-width="0.75"/>`);
+      const cen = { x: (A_.x + B_.x + L_.x) / 3, y: (A_.y + B_.y + L_.y) / 3 };
+      const sideLab = (p, q, val) => {
+        const m = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+        const d = G.norm(G.sub(m, cen));
+        return txt(m.x + d.x * 12, m.y + d.y * 12 + 4, fmt(val), { size: 11, color: '#52514e' });
+      };
+      const g = [sideLab(A_, B_, tri.base), sideLab(A_, L_, tri.dA), sideLab(B_, L_, tri.dB)];
+      // Angle at listener
+      const a1 = Math.atan2(A_.y - L_.y, A_.x - L_.x), a2 = Math.atan2(B_.y - L_.y, B_.x - L_.x);
+      let da = a2 - a1;
+      while (da > Math.PI) da -= 2 * Math.PI;
+      while (da < -Math.PI) da += 2 * Math.PI;
+      const rr = 26, arc = [];
+      for (let i = 0; i <= 16; i++) { const an_ = a1 + (da * i) / 16; arc.push(f(L_.x + Math.cos(an_) * rr) + ',' + f(L_.y + Math.sin(an_) * rr)); }
+      g.push(`<polyline points="${arc.join(' ')}" fill="none" stroke="#52514e" stroke-width="0.75"/>`);
+      const am = a1 + da / 2;
+      g.push(txt(L_.x + Math.cos(am) * 42, L_.y + Math.sin(am) * 42 + 4, fmt(tri.angle) + '°', { size: 11, color: '#52514e' }));
+      o.push(`<g ${FONT}>${g.join('')}</g>`);
+    }
+
+    // ---- Reflections
+    const reflVisible = (r) => {
+      if (r.surface === 'wall' && !st.refl) return false;
+      if (r.surface === 'ceiling' && !st.reflCeil) return false;
+      if (r.surface === 'floor' && !st.reflFloor) return false;
+      if (st.hideCovered && r.covered) return false;
+      if (st.hideOutside && !r.inCone) return false;
+      return true;
+    };
+    const refl = an.refl.filter(reflVisible);
+    {
+      const lines = [], marks = [], labs = [];
+      for (const r of refl) {
+        const col = SPK[r.si % SPK.length];
+        const hl = c.hl === r.key;
+        const p = T(r.P);
+        if (r.surface === 'wall') {
+          const a = T(r.S), b = T(r.L);
+          let style = `stroke="${col}" stroke-width="${hl ? 3 : 1.4}"`;
+          if (r.covered) style += ` stroke-dasharray="5 4" stroke-opacity="${hl ? 1 : 0.55}"`;
+          else if (!r.inCone) style += ` stroke-dasharray="1.5 3" stroke-opacity="${hl ? 1 : 0.6}"`;
+          lines.push(`<polyline points="${f(a.x)},${f(a.y)} ${f(p.x)},${f(p.y)} ${f(b.x)},${f(b.y)}" fill="none" ${style}/>`);
+        }
+        const fill = r.covered ? '#fff' : col;
+        const stroke = r.covered ? COL.covered : '#fff';
+        const sw = r.covered ? 1.6 : 1;
+        const rad = hl ? 6 : 4;
+        if (r.surface === 'wall') marks.push(`<circle cx="${f(p.x)}" cy="${f(p.y)}" r="${rad}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`);
+        else if (r.surface === 'ceiling') marks.push(`<path d="M${f(p.x)} ${f(p.y - rad - 1)}L${f(p.x + rad + 1)} ${f(p.y)}L${f(p.x)} ${f(p.y + rad + 1)}L${f(p.x - rad - 1)} ${f(p.y)}Z" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`);
+        else marks.push(`<rect x="${f(p.x - rad)}" y="${f(p.y - rad)}" width="${rad * 2}" height="${rad * 2}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`);
+        if (st.reflLabels) {
+          if (r.surface === 'wall') {
+            const nn = N[r.wall];
+            labs.push(txt(p.x + nn.x * 16, p.y - nn.y * 16 + 4, fmt(r.inc, 0) + '°', { size: 10.5, color: col }));
+          } else {
+            labs.push(txt(p.x + 9, p.y - 7, (r.surface === 'ceiling' ? 'C ' : 'F ') + fmt(r.inc, 0) + '°', { size: 10.5, color: col, anchor: 'start' }));
+          }
+        }
+      }
+      o.push(lines.join(''));
+      o.push(marks.join(''));
+      o.push(`<g ${FONT}>${labs.join('')}</g>`);
+    }
+
+    // ---- Speakers, listeners, clouds on top
+    for (const t of ['speaker', 'listener', 'cloud']) for (const ob of byType(t)) o.push(drawSolid(ob));
+
+    // ---- Measurements
+    const drawDim = (a, b, sel, preview) => {
+      const A_ = T(a), B_ = T(b);
+      const d = G.norm(G.sub(B_, A_)), nrm = { x: -d.y, y: d.x };
+      const col = sel ? COL.sel : '#262626';
+      const g = [`<line x1="${f(A_.x)}" y1="${f(A_.y)}" x2="${f(B_.x)}" y2="${f(B_.y)}" stroke="${col}" stroke-width="${sel ? 1.6 : 1}"${preview ? ' stroke-dasharray="4 3"' : ''}/>`];
+      for (const q of [A_, B_]) g.push(`<line x1="${f(q.x - nrm.x * 6)}" y1="${f(q.y - nrm.y * 6)}" x2="${f(q.x + nrm.x * 6)}" y2="${f(q.y + nrm.y * 6)}" stroke="${col}" stroke-width="1"/>`);
+      for (const q of [A_, B_]) g.push(`<circle cx="${f(q.x)}" cy="${f(q.y)}" r="3" fill="${COL.point}" stroke="#0d3c73" stroke-width="0.6"/>`);
+      const m = G.mid(A_, B_);
+      let side = nrm.y > 0 ? -1 : 1;
+      g.push(txt(m.x + nrm.x * 11 * side, m.y + nrm.y * 11 * side + 4, fmt(G.dist(a, b)) + ' cm', { size: 11.5, color: col }));
+      return g.join('');
+    };
+    const drawAngle = (a, b, cc, sel, preview) => {
+      const A_ = T(a), B_ = T(b), C_ = T(cc);
+      const col = sel ? COL.sel : '#262626';
+      const g = [`<polyline points="${f(A_.x)},${f(A_.y)} ${f(B_.x)},${f(B_.y)} ${f(C_.x)},${f(C_.y)}" fill="none" stroke="${col}" stroke-width="${sel ? 1.6 : 1}"${preview ? ' stroke-dasharray="4 3"' : ''}/>`];
+      const a1 = Math.atan2(A_.y - B_.y, A_.x - B_.x), a2 = Math.atan2(C_.y - B_.y, C_.x - B_.x);
+      let da = a2 - a1;
+      while (da > Math.PI) da -= 2 * Math.PI;
+      while (da < -Math.PI) da += 2 * Math.PI;
+      const arc = [`${f(B_.x)},${f(B_.y)}`];
+      for (let i = 0; i <= 20; i++) { const t = a1 + (da * i) / 20; arc.push(f(B_.x + Math.cos(t) * 26) + ',' + f(B_.y + Math.sin(t) * 26)); }
+      g.push(`<polygon points="${arc.join(' ')}" fill="#007a3d" fill-opacity="0.12" stroke="#007a3d" stroke-width="0.8"/>`);
+      for (const q of [A_, B_, C_]) g.push(`<circle cx="${f(q.x)}" cy="${f(q.y)}" r="3" fill="${COL.point}" stroke="#0d3c73" stroke-width="0.6"/>`);
+      const am = a1 + da / 2;
+      g.push(txt(B_.x + Math.cos(am) * 44, B_.y + Math.sin(am) * 44 + 4, fmt(G.angleBetween(G.sub(a, b), G.sub(cc, b))) + '°', { size: 11.5, color: '#007a3d' }));
+      return g.join('');
+    };
+    const dg = [];
+    for (const ob of byType('dim')) dg.push(drawDim(M.resolvePt(P, ob.a), M.resolvePt(P, ob.b), c.sel === ob.id && !ex));
+    for (const ob of byType('angle')) dg.push(drawAngle(M.resolvePt(P, ob.a), M.resolvePt(P, ob.b), M.resolvePt(P, ob.c), c.sel === ob.id && !ex));
+    o.push(`<g ${FONT}>${dg.join('')}</g>`);
+
+    if (!ex) {
+      // ---- Selection, live dimensions, handles
+      const selObj = P.objects.find((x) => x.id === c.sel);
+      if (c.hover && c.hover !== c.sel) {
+        const ho = P.objects.find((x) => x.id === c.hover);
+        if (ho && M.isSolid(ho)) o.push(`<polygon points="${pts(M.footprint(ho))}" fill="none" stroke="${COL.sel}" stroke-opacity="0.55" stroke-width="1.5"/>`);
+        if (c.hover === 'room' && hasRoom) o.push(`<polygon points="${pts(V)}" fill="none" stroke="${COL.sel}" stroke-opacity="0.25" stroke-width="6"/>`);
+      }
+      if (selObj && M.isSolid(selObj)) {
+        o.push(`<polygon points="${pts(M.footprint(selObj))}" fill="${COL.sel}" fill-opacity="0.08" stroke="${COL.sel}" stroke-width="1.5"/>`);
+        if (st.liveDims && hasRoom) o.push(R.liveDims(P, selObj, T, N));
+        const hp = R.rotHandle(selObj, k);
+        const base = T(selObj.type === 'listener' ? G.add(selObj, G.mul(G.dir(selObj.yaw), selObj.r)) : M.local(selObj, 0, selObj.d / 2));
+        const h = T(hp);
+        o.push(`<line x1="${f(base.x)}" y1="${f(base.y)}" x2="${f(h.x)}" y2="${f(h.y)}" stroke="${COL.sel}" stroke-width="1"/>`);
+        o.push(`<circle cx="${f(h.x)}" cy="${f(h.y)}" r="5.5" fill="#fff" stroke="${COL.sel}" stroke-width="1.5"/>`);
+        o.push(`<path d="M${f(h.x - 2.5)} ${f(h.y)}a2.5 2.5 0 1 1 2.5 2.5" fill="none" stroke="${COL.sel}" stroke-width="1"/>`);
+      }
+      if (c.sel === 'room' && hasRoom) {
+        const g = [];
+        for (let i = 0; i < V.length; i++) {
+          const m = T(G.mid(V[i], V[(i + 1) % V.length]));
+          g.push(`<circle cx="${f(m.x)}" cy="${f(m.y)}" r="4" fill="#fff" stroke="#999" stroke-width="1"/><path d="M${f(m.x - 2)} ${f(m.y)}h4M${f(m.x)} ${f(m.y - 2)}v4" stroke="#777" stroke-width="1"/>`);
+        }
+        V.forEach((p, i) => {
+          const q = T(p);
+          const act = c.selVertex === i;
+          g.push(`<rect x="${f(q.x - 4.5)}" y="${f(q.y - 4.5)}" width="9" height="9" fill="${act ? COL.sel : '#fff'}" stroke="${COL.sel}" stroke-width="1.5"/>`);
+        });
+        o.push(g.join(''));
+      }
+      // ---- Tool preview
+      const pv = c.preview;
+      if (pv && pv.mouse) {
+        if (pv.tool === 'room' && pv.pts.length) {
+          const all = pv.pts.concat([pv.mouse]);
+          o.push(`<polyline points="${pts(all)}" fill="none" stroke="${COL.wall}" stroke-width="2" stroke-dasharray="6 4"/>`);
+          const lg = [];
+          pv.pts.forEach((p, i) => {
+            const q = T(p);
+            lg.push(`<rect x="${f(q.x - 4)}" y="${f(q.y - 4)}" width="8" height="8" fill="${i === 0 ? COL.sel : '#fff'}" stroke="${COL.sel}" stroke-width="1.5"/>`);
+          });
+          const last = pv.pts[pv.pts.length - 1];
+          const m = T(G.mid(last, pv.mouse));
+          lg.push(`<g ${FONT}>${txt(m.x, m.y - 8, fmt(G.dist(last, pv.mouse)) + ' cm', { size: 11.5, color: COL.sel })}</g>`);
+          o.push(lg.join(''));
+        }
+        if (pv.tool === 'dim' && pv.pts.length === 1) o.push(`<g ${FONT}>${drawDim(pv.pts[0], pv.mouse, true, true)}</g>`);
+        if (pv.tool === 'angle' && pv.pts.length === 1) o.push(`<g ${FONT}>${drawDim(pv.pts[0], pv.mouse, true, true)}</g>`);
+        if (pv.tool === 'angle' && pv.pts.length === 2) o.push(`<g ${FONT}>${drawAngle(pv.pts[0], pv.pts[1], pv.mouse, true, true)}</g>`);
+      }
+      if (c.snap && c.snap.kind === 'anchor') {
+        const q = T(c.snap.p);
+        o.push(`<circle cx="${f(q.x)}" cy="${f(q.y)}" r="7" fill="none" stroke="${COL.sel}" stroke-width="1.5"/>`);
+      } else if (c.snap && c.snap.kind === 'wall') {
+        const q = T(c.snap.p);
+        o.push(`<path d="M${f(q.x - 5)} ${f(q.y - 5)}l10 10M${f(q.x + 5)} ${f(q.y - 5)}l-10 10" stroke="${COL.sel}" stroke-width="1.5"/>`);
+      }
+    }
+    return o.join('');
+  };
+
+  R.rotHandle = (ob, k) => {
+    const F = G.dir(ob.yaw);
+    const r = ob.type === 'listener' ? ob.r : ob.d / 2;
+    return G.add(ob, G.mul(F, r + 30 / k));
+  };
+
+  // Distances from the selected object to the nearest walls (dashed, purple).
+  R.liveDims = (P, ob, T, N) => {
+    const V = P.room.vertices, n = V.length;
+    const pts = ob.type === 'listener' ? [{ x: ob.x, y: ob.y }] : M.footprint(ob);
+    const cands = [];
+    for (let i = 0; i < n; i++) {
+      const a = V[i], b = V[(i + 1) % n];
+      let best = null;
+      for (const p of pts) {
+        const pr = G.project(p, a, b);
+        if (pr.t < 0 || pr.t > 1) continue;
+        const d = G.dot(G.sub(p, a), N[i]);
+        if (d < -0.5) continue;
+        if (!best || d < best.d) best = { d, p, foot: pr.p, i };
+      }
+      if (best) cands.push(best);
+    }
+    cands.sort((x, y) => x.d - y.d);
+    const pick = [];
+    for (const cnd of cands) {
+      if (pick.length >= 2) break;
+      if (pick.every((q) => Math.abs(G.dot(N[q.i], N[cnd.i])) < 0.87)) pick.push(cnd);
+    }
+    const g = [];
+    for (const q of pick) {
+      if (q.d < 0.05) continue;
+      const a = T(q.p), b = T(q.foot);
+      g.push(`<line x1="${f(a.x)}" y1="${f(a.y)}" x2="${f(b.x)}" y2="${f(b.y)}" stroke="${COL.sel}" stroke-width="1" stroke-dasharray="3 2"/>`);
+      const m = G.mid(a, b);
+      const horiz = Math.abs(a.x - b.x) > Math.abs(a.y - b.y);
+      g.push(txt(m.x + (horiz ? 0 : 6), m.y + (horiz ? -6 : 4), fmt(q.d), { size: 11, color: COL.sel, anchor: horiz ? 'middle' : 'start' }));
+    }
+    return `<g ${FONT}>${g.join('')}</g>`;
+  };
+
+  // ---- Standalone SVG export
+  R.exportSVG = (P, an, opts) => {
+    opts = opts || {};
+    const all = P.room.vertices.slice();
+    for (const ob of P.objects) if (ob.visible !== false && M.isSolid(ob)) all.push(...M.footprint(ob));
+    const bb = all.length ? G.bbox(all) : { x0: 0, y0: 0, x1: 400, y1: 300, w: 400, h: 300 };
+    const k = Math.min(900 / Math.max(bb.w, 1), 650 / Math.max(bb.h, 1));
+    const margin = 64;
+    const planW = bb.w * k + margin * 2, planH = bb.h * k + margin * 2;
+    const W = Math.max(Math.round(planW), 620);
+    const titleH = 36;
+    const view = { cx: (bb.x0 + bb.x1) / 2, cy: (bb.y0 + bb.y1) / 2, k };
+    const body = R.scene({ project: P, view, W, H: Math.round(planH), analysis: an, exportMode: true, exportGrid: opts.grid });
+
+    // Legend
+    const items = [];
+    const present = (t) => P.objects.some((o) => o.type === t && o.visible !== false);
+    for (const t of ['panel', 'trap', 'cloud', 'rug', 'desk', 'box']) if (present(t)) items.push({ kind: 'swatch', t, label: M.TYPES[t].label });
+    const st = P.settings;
+    const speakers = P.objects.filter((o) => o.type === 'speaker' && o.visible !== false);
+    if (st.refl || st.reflCeil || st.reflFloor) {
+      speakers.forEach((s, i) => items.push({ kind: 'line', col: SPK[i % SPK.length], label: 'Reflection, ' + s.name }));
+      items.push({ kind: 'line', col: '#666', dash: '5 4', op: 0.55, label: 'Path hits absorber' });
+      items.push({ kind: 'line', col: '#666', dash: '1.5 3', label: 'Outside dispersion' });
+      items.push({ kind: 'mark', label: 'Reflection point: open = covered' });
+      if (st.reflCeil) items.push({ kind: 'diamond', label: 'Ceiling reflection (C)' });
+      if (st.reflFloor) items.push({ kind: 'square', label: 'Floor reflection (F)' });
+    }
+    const cols = Math.max(1, Math.floor((W - 40) / 210));
+    const rows = Math.ceil(items.length / cols);
+    const legH = rows * 22 + 54;
+    const H = titleH + Math.round(planH) + legH;
+    const lg = [];
+    const ly0 = titleH + Math.round(planH) + 6;
+    items.forEach((it, idx) => {
+      const x = 24 + (idx % cols) * 210, y = ly0 + Math.floor(idx / cols) * 22;
+      if (it.kind === 'swatch') {
+        const [fill, stroke] = STYLE[it.t];
+        lg.push(`<rect x="${x}" y="${y}" width="16" height="11" fill="${fill}" stroke="${stroke}" stroke-width="0.75"${it.t === 'cloud' ? ' stroke-dasharray="3 2"' : ''}/>`);
+      } else if (it.kind === 'line') {
+        lg.push(`<line x1="${x}" y1="${y + 6}" x2="${x + 24}" y2="${y + 6}" stroke="${it.col}" stroke-width="1.4"${it.dash ? ` stroke-dasharray="${it.dash}"` : ''}${it.op ? ` stroke-opacity="${it.op}"` : ''}/>`);
+      } else if (it.kind === 'mark') {
+        lg.push(`<circle cx="${x + 5}" cy="${y + 6}" r="4" fill="#666"/><circle cx="${x + 17}" cy="${y + 6}" r="4" fill="#fff" stroke="${COL.covered}" stroke-width="1.6"/>`);
+      } else if (it.kind === 'diamond') {
+        lg.push(`<path d="M${x + 8} ${y + 1}l5 5l-5 5l-5 -5z" fill="#666"/>`);
+      } else {
+        lg.push(`<rect x="${x + 4}" y="${y + 2}" width="8" height="8" fill="#666"/>`);
+      }
+      lg.push(txt(x + 32, y + 10, it.label, { size: 12, anchor: 'start', halo: false }));
+    });
+    // Scale bar
+    const sbLen = G.nice(120 / k);
+    const sy = H - 22;
+    lg.push(`<path d="M24 ${sy}v-5M24 ${sy}h${f(sbLen * k)}v-5" fill="none" stroke="${COL.text}" stroke-width="1"/>`);
+    lg.push(txt(24 + sbLen * k + 8, sy, fmt(sbLen) + ' cm', { size: 11, anchor: 'start', halo: false }));
+    lg.push(txt(W - 24, sy, `Room height ${fmt(P.room.height)} cm · 1:${Math.round(37.795 / k)} at 96 dpi`, { size: 11, anchor: 'end', halo: false, color: COL.textSoft }));
+
+    const title = esc(P.name || 'Room plan');
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" ${FONT}>` +
+      `<title>${title}</title><rect width="${W}" height="${H}" fill="#fff"/>` +
+      txt(24, 24, P.name || 'Room plan', { size: 15, anchor: 'start', weight: 500, halo: false, color: '#222' }) +
+      `<g transform="translate(0,${titleH})">${body}</g><g>${lg.join('')}</g></svg>`;
+  };
+})((window.RA = window.RA || {}));
