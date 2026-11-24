@@ -16,6 +16,7 @@
     cloud: { label: 'Cloud', def: { w: 120, d: 120, h: 10, z: 230, yaw: 0, absorber: true } },
     rug: { label: 'Rug', def: { w: 200, d: 140, h: 1, z: 0, yaw: 0, absorber: true } },
     box: { label: 'Box', def: { w: 50, d: 50, h: 50, z: 0, yaw: 0, absorber: false } },
+    shape: { label: 'Shape', def: { w: 60, d: 40, h: 50, z: 0, yaw: 90, shape: 'rect', color: 'gray', flip: false, absorber: false } },
     dim: { label: 'Distance', def: {} },
     angle: { label: 'Angle', def: {} },
   };
@@ -33,6 +34,9 @@
       P('shape', 'Shape', '', 'select:rect,triangle'), P('absorber', 'Absorbs', '', 'bool')],
     cloud: [...pos, P('z', 'Bottom height', 'cm'), P('yaw', 'Rotation', '°'), P('w', 'Width', 'cm'), P('d', 'Depth', 'cm'), P('h', 'Thickness', 'cm'), P('absorber', 'Absorbs', '', 'bool')],
     rug: [...pos, P('yaw', 'Rotation', '°'), P('w', 'Width', 'cm'), P('d', 'Depth', 'cm'), P('h', 'Thickness', 'cm'), P('absorber', 'Absorbs', '', 'bool')],
+    shape: [P('shape', 'Outline', '', 'select:rect,ellipse,polygon,door'), P('color', 'Colour', '', 'select:gray,dark,wood,blue,green,red,purple,yellow'),
+      ...pos, P('z', 'Bottom height', 'cm'), P('yaw', 'Facing', '°'), P('w', 'Width', 'cm'), P('d', 'Depth', 'cm'), P('h', 'Height', 'cm'),
+      P('flip', 'Hinge on the other side', '', 'bool'), P('absorber', 'Absorbs (counts as treatment)', '', 'bool')],
     box: [...pos, P('z', 'Bottom height', 'cm'), P('yaw', 'Facing', '°'), P('w', 'Width', 'cm'), P('d', 'Depth', 'cm'), P('h', 'Height', 'cm'), P('absorber', 'Absorbs', '', 'bool')],
     dim: [],
     angle: [],
@@ -50,7 +54,42 @@
     return { x: o.x + U.x * u + F.x * v, y: o.y + U.y * u + F.y * v };
   };
 
+  // Fill / stroke pairs for reference shapes.
+  M.COLORS = {
+    gray: ['#efefef', '#777774'], dark: ['#dcdcdc', '#3a3a3a'], wood: ['#f4eee6', '#8a6d4b'], blue: ['#e7eef8', '#3d6aa3'],
+    green: ['#e8f3e3', '#4f7d3a'], red: ['#fbe9e7', '#b3452e'], purple: ['#efeaf7', '#6b52a3'], yellow: ['#fdf6dc', '#a68a1f'],
+  };
+
+  // Typical sizes for reference objects: [name, outline, colour, w, d, h, z]
+  M.PRESETS = [
+    ['Screen / TV', 'rect', 'dark', 145, 8, 85, 70], ['Monitor', 'rect', 'dark', 60, 20, 40, 75], ['Keyboard', 'rect', 'gray', 45, 15, 3, 75],
+    ['Mixing console', 'rect', 'dark', 90, 50, 10, 75], ['Sofa', 'rect', 'blue', 200, 90, 85, 0], ['Armchair', 'rect', 'blue', 85, 85, 85, 0],
+    ['Chair', 'ellipse', 'gray', 55, 55, 90, 0], ['Coffee table', 'rect', 'wood', 100, 60, 45, 0], ['Table', 'rect', 'wood', 160, 90, 75, 0],
+    ['Bed', 'rect', 'purple', 160, 200, 50, 0], ['Bookshelf', 'rect', 'wood', 80, 30, 200, 0], ['Rack / cabinet', 'rect', 'gray', 60, 45, 60, 0],
+    ['Plant', 'ellipse', 'green', 40, 40, 120, 0], ['Lamp', 'ellipse', 'yellow', 30, 30, 160, 0], ['Door', 'door', 'wood', 90, 90, 210, 0],
+    ['Window', 'rect', 'blue', 120, 6, 130, 90], ['Radiator', 'rect', 'red', 100, 10, 60, 15],
+  ];
+
   M.footprint = (o) => {
+    if (o.type === 'shape') {
+      const w = o.w / 2, d = o.d / 2;
+      if (o.shape === 'ellipse') {
+        const out = [];
+        for (let i = 0; i < 36; i++) { const a = (i * Math.PI) / 18; out.push(M.local(o, Math.cos(a) * w, Math.sin(a) * d)); }
+        return out;
+      }
+      if (o.shape === 'polygon' && o.pts && o.pts.length >= 3) return o.pts.map((p) => M.local(o, p.u, p.v));
+      if (o.shape === 'door') {
+        // Hinge on the wall side; the leaf swings open into the room (+v) with radius w.
+        const s = o.flip ? -1 : 1;
+        const out = [M.local(o, -w * s, -d)];
+        for (let i = 0; i <= 12; i++) {
+          const a = (i / 12) * (Math.PI / 2);
+          out.push(M.local(o, -w * s + s * o.w * Math.cos(a), -d + o.w * Math.sin(a)));
+        }
+        return out;
+      }
+    }
     if (o.type === 'listener') {
       const out = [];
       for (let i = 0; i < 20; i++) out.push(G.add(o, G.mul(G.dir(i * 18), o.r)));
@@ -59,6 +98,26 @@
     const w = o.w / 2, d = o.d / 2;
     if (o.type === 'trap' && o.shape === 'triangle') return [M.local(o, -w, -d), M.local(o, w, -d), M.local(o, -w, d)];
     return [M.local(o, -w, -d), M.local(o, w, -d), M.local(o, w, d), M.local(o, -w, d)];
+  };
+
+  // World <-> local (u across, v along facing) for an object's frame.
+  M.toLocal = (o, p) => {
+    const { F, U } = M.frame(o);
+    const d = G.sub(p, o);
+    return { u: G.dot(d, U), v: G.dot(d, F) };
+  };
+  M.isPolyShape = (o) => !!o && o.type === 'shape' && o.shape === 'polygon' && Array.isArray(o.pts) && o.pts.length >= 3;
+  // Set a polygon shape's corners from world points; re-centres so x/y stay the bbox centre and w/d the bbox size.
+  M.setShapeVertices = (o, world) => {
+    const loc = world.map((p) => M.toLocal(o, p));
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (const q of loc) { u0 = Math.min(u0, q.u); u1 = Math.max(u1, q.u); v0 = Math.min(v0, q.v); v1 = Math.max(v1, q.v); }
+    const cu = (u0 + u1) / 2, cv = (v0 + v1) / 2;
+    const c = M.local(o, cu, cv);
+    o.x = c.x; o.y = c.y;
+    o.pts = loc.map((q) => ({ u: q.u - cu, v: q.v - cv }));
+    o.w = Math.max(0.1, u1 - u0);
+    o.d = Math.max(0.1, v1 - v0);
   };
 
   // Acoustic source (speaker) or ear point (listener) in 3D.
@@ -149,6 +208,13 @@
       if (o.visible === undefined) o.visible = true;
       if (!o.id) o.id = M.newId();
       if (!o.name) o.name = M.uniqueName(project, t.label);
+    }
+    for (const o of project.objects) {
+      if (o.type === 'box') { // older projects: Box became the general Shape
+        o.type = 'shape';
+        for (const k in M.TYPES.shape.def) if (o[k] === undefined) o[k] = M.TYPES.shape.def[k];
+        o.shape = 'rect';
+      }
     }
     M.syncIds(project);
     return project;

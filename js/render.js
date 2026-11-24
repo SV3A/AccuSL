@@ -114,7 +114,7 @@
       return txt(sx, sy, ob.name, { size: 11, color: COL.textSoft });
     };
     const drawSolid = (ob) => {
-      const [fill, stroke] = STYLE[ob.type];
+      const [fill, stroke] = ob.type === 'shape' ? M.COLORS[ob.color] || M.COLORS.gray : STYLE[ob.type];
       const fp = M.footprint(ob);
       const g = [];
       if (ob.type === 'listener') {
@@ -130,7 +130,14 @@
         return g.join('');
       }
       const dash = ob.type === 'cloud' ? ' stroke-dasharray="6 4"' : ob.type === 'rug' ? ' stroke-dasharray="3 3"' : '';
-      g.push(`<polygon points="${pts(fp)}" fill="${fill}" stroke="${stroke}" stroke-width="${ob.type === 'cloud' ? 1 : 0.75}"${dash}/>`);
+      if (ob.type === 'shape' && ob.shape === 'door') {
+        // Swing area, leaf and arc
+        g.push(`<polygon points="${pts(fp)}" fill="${fill}" fill-opacity="0.5" stroke="none"/>`);
+        g.push(`<polyline points="${pts(fp.slice(1))}" fill="none" stroke="${stroke}" stroke-width="0.75" stroke-dasharray="4 3"/>`);
+        g.push(`<polyline points="${pts([fp[0], fp[fp.length - 1]])}" fill="none" stroke="${stroke}" stroke-width="2.5" stroke-linecap="round"/>`);
+      } else {
+        g.push(`<polygon points="${pts(fp)}" fill="${fill}" stroke="${stroke}" stroke-width="${ob.type === 'cloud' ? 1 : 0.75}"${dash}/>`);
+      }
       if (ob.type === 'speaker') {
         const a = T(M.local(ob, -ob.w / 2, ob.d / 2)), b = T(M.local(ob, ob.w / 2, ob.d / 2));
         g.push(`<line x1="${f(a.x)}" y1="${f(a.y)}" x2="${f(b.x)}" y2="${f(b.y)}" stroke="${stroke}" stroke-width="2.5" stroke-linecap="round"/>`);
@@ -143,10 +150,17 @@
       }
       const sp = fp.map(T);
       const bb = G.bbox(sp);
-      g.push(label(ob, (bb.x0 + bb.x1) / 2, bb.y0 - 5));
+      if (ob.type === 'shape' && ob.shape !== 'door' && st.labels) {
+        // Name inside the outline when it fits, otherwise above it.
+        const fb = G.bbox(fp);
+        const c = T(ob.shape === 'polygon' ? { x: (fb.x0 + fb.x1) / 2, y: (fb.y0 + fb.y1) / 2 } : ob);
+        const tw = ob.name.length * 6.2;
+        if (bb.w > tw + 8 && bb.h > 16 && G.pointInPoly(c, sp)) g.push(txt(c.x, c.y + 4, ob.name, { size: 11, color: stroke, halo: false }));
+        else g.push(label(ob, (bb.x0 + bb.x1) / 2, bb.y0 - 5));
+      } else g.push(label(ob, (bb.x0 + bb.x1) / 2, bb.y0 - 5));
       return g.join('');
     };
-    for (const t of ['rug', 'desk', 'box', 'trap', 'panel']) for (const ob of byType(t)) o.push(drawSolid(ob));
+    for (const t of ['rug', 'desk', 'box', 'shape', 'trap', 'panel']) for (const ob of byType(t)) o.push(drawSolid(ob));
 
     // ---- Walls on top of floor objects
     if (hasRoom) o.push(`<polygon points="${pts(V)}" fill="none" stroke="${COL.wall}" stroke-width="2.5" stroke-linejoin="miter"/>`);
@@ -303,6 +317,18 @@
         o.push(`<circle cx="${f(h.x)}" cy="${f(h.y)}" r="5.5" fill="#fff" stroke="${COL.sel}" stroke-width="1.5"/>`);
         o.push(`<path d="M${f(h.x - 2.5)} ${f(h.y)}a2.5 2.5 0 1 1 2.5 2.5" fill="none" stroke="${COL.sel}" stroke-width="1"/>`);
       }
+      if (M.isPolyShape(selObj)) {
+        const Wp = M.footprint(selObj), g = [];
+        for (let i = 0; i < Wp.length; i++) {
+          const m = T(G.mid(Wp[i], Wp[(i + 1) % Wp.length]));
+          g.push(`<circle cx="${f(m.x)}" cy="${f(m.y)}" r="4" fill="#fff" stroke="#999" stroke-width="1"/><path d="M${f(m.x - 2)} ${f(m.y)}h4M${f(m.x)} ${f(m.y - 2)}v4" stroke="#777" stroke-width="1"/>`);
+        }
+        Wp.forEach((p, i) => {
+          const q = T(p);
+          g.push(`<rect x="${f(q.x - 4)}" y="${f(q.y - 4)}" width="8" height="8" fill="${c.selVertex === i ? COL.sel : '#fff'}" stroke="${COL.sel}" stroke-width="1.5"/>`);
+        });
+        o.push(g.join(''));
+      }
       if (c.sel === 'room' && hasRoom) {
         const g = [];
         for (let i = 0; i < V.length; i++) {
@@ -319,9 +345,16 @@
       // ---- Tool preview
       const pv = c.preview;
       if (pv && pv.mouse) {
-        if (pv.tool === 'room' && pv.pts.length) {
+        if (pv.tool === 'shape' && pv.rect) {
+          const a = pv.rect, b = pv.mouse;
+          const q = [a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }];
+          o.push(`<polygon points="${pts(q)}" fill="${COL.sel}" fill-opacity="0.06" stroke="${COL.sel}" stroke-width="1.2" stroke-dasharray="5 3"/>`);
+          const m = T({ x: (a.x + b.x) / 2, y: Math.max(a.y, b.y) });
+          o.push(`<g ${FONT}>${txt(m.x, m.y - 6, fmt(Math.abs(b.x - a.x)) + ' × ' + fmt(Math.abs(b.y - a.y)) + ' cm', { size: 11.5, color: COL.sel })}</g>`);
+        }
+        if ((pv.tool === 'room' || pv.tool === 'outline') && pv.pts.length) {
           const all = pv.pts.concat([pv.mouse]);
-          o.push(`<polyline points="${pts(all)}" fill="none" stroke="${COL.wall}" stroke-width="2" stroke-dasharray="6 4"/>`);
+          o.push(`<polyline points="${pts(all)}" fill="none" stroke="${pv.tool === 'room' ? COL.wall : COL.sel}" stroke-width="${pv.tool === 'room' ? 2 : 1.2}" stroke-dasharray="6 4"/>`);
           const lg = [];
           pv.pts.forEach((p, i) => {
             const q = T(p);
@@ -411,7 +444,7 @@
     // Legend
     const items = [];
     const present = (t) => P.objects.some((o) => o.type === t && o.visible !== false);
-    for (const t of ['panel', 'trap', 'cloud', 'rug', 'desk', 'box']) if (present(t)) items.push({ kind: 'swatch', t, label: M.TYPES[t].label });
+    for (const t of ['panel', 'trap', 'cloud', 'rug', 'desk']) if (present(t)) items.push({ kind: 'swatch', t, label: M.TYPES[t].label });
     const st = P.settings;
     const speakers = P.objects.filter((o) => o.type === 'speaker' && o.visible !== false);
     if (st.refl || st.reflCeil || st.reflFloor) {

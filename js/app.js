@@ -37,8 +37,10 @@
       hint: 'Click to place a ceiling cloud. Set its bottom height in the properties.' },
     { id: 'rug', label: 'Rug', key: 'u', icon: ic('<rect x="3.5" y="7" width="21" height="14" fill="rgba(140,110,180,.1)" stroke="#9b8bbf" stroke-dasharray="2.4 2"/>'),
       hint: 'Click to place a rug (absorbs floor reflections).' },
-    { id: 'box', label: 'Box', key: 'b', icon: ic('<rect x="6" y="6" width="16" height="16" fill="#efefef"/><path d="M6 6l16 16M22 6 6 22" stroke-width=".7"/>'),
-      hint: 'Click to place a generic box: furniture, sofa, rack, diffuser…' },
+    { id: 'shape', label: 'Shape', key: 'b', icon: ic('<rect x="4" y="7" width="13" height="10" fill="#efefef"/><ellipse cx="18.5" cy="17.5" rx="6" ry="5" fill="#e7eef8" stroke="#3d6aa3"/>'),
+      hint: 'Drag to draw a rectangle, or click for a default size. Pick a preset (screen, sofa, keyboard, door…) in the properties.' },
+    { id: 'outline', label: 'Outline', key: 'o', icon: ic('<path d="M5 20 9 6l8 3 6-3-2 13-9 3z" fill="#efefef"/>'),
+      hint: 'Click points to draw any outline. Click the first point, double-click or press Enter to finish. Shift: 45° steps. Esc cancels.' },
     { sep: true },
     { id: 'dim', label: 'Distance', key: 'd', icon: ic('<path d="M5 21 23 7"/><path d="M3.2 18.6l3.6 4.8M21.2 4.6l3.6 4.8"/><circle cx="5" cy="21" r="1.8" fill="#1565c0" stroke="none"/><circle cx="23" cy="7" r="1.8" fill="#1565c0" stroke="none"/>'),
       hint: 'Click two points to measure a distance. Points snap to corners, sources and walls and stay attached.' },
@@ -224,7 +226,21 @@
     }
     return best ? M.wallPlacement(room, best.i, best.t, o) : null;
   }
-  const MOUNTABLE = new Set(['panel', 'trap', 'desk', 'box']);
+  // Wall the object currently sits flush against (back face on the wall, facing into the room).
+  function mountedWall(o) {
+    const V = P().room.vertices;
+    if (V.length < 3) return null;
+    const N = G.inwardNormals(V);
+    for (let i = 0; i < V.length; i++) {
+      const a = V[i], b = V[(i + 1) % V.length];
+      const pr = G.project(o, a, b);
+      if (pr.t < 0 || pr.t > 1) continue;
+      const facing = Math.abs(G.signedAngle(N[i], G.dir(o.yaw))) < 1;
+      if (facing && Math.abs(G.dot(G.sub(o, a), N[i]) - o.d / 2) < 0.5) return { i, t: pr.t };
+    }
+    return null;
+  }
+  const MOUNTABLE = new Set(['panel', 'trap', 'desk', 'box', 'shape']);
 
   // lock: 'x' or 'y' keeps that coordinate exactly as given (straight dragging).
   function moveObject(o, c, e, lock) {
@@ -259,7 +275,7 @@
   };
 
   // ------------------------------------------------------------------ hit testing
-  const HIT_ORDER = ['listener', 'speaker', 'dim', 'angle', 'trap', 'panel', 'box', 'desk', 'rug', 'cloud'];
+  const HIT_ORDER = ['listener', 'speaker', 'dim', 'angle', 'trap', 'panel', 'shape', 'box', 'desk', 'rug', 'cloud'];
   function hitObj(o, w, tol) {
     const p = P();
     if (o.type === 'dim') return G.distSeg(w, M.resolvePt(p, o.a), M.resolvePt(p, o.b)) < tol;
@@ -299,7 +315,14 @@
     if (e.button === 1 || e.button === 2 || S.space) { startPan(sx, sy); return; }
     if (e.button !== 0) return;
     if (S.tool === 'select') return selectDown(e, w, sx, sy);
-    if (S.tool === 'room') return roomClick(e, w);
+    if (S.tool === 'room' || S.tool === 'outline') return roomClick(e, w);
+    if (S.tool === 'shape') {
+      const sp = snapPoint(w, {}, e);
+      S.preview.rect = sp.p;
+      S.preview.mouse = sp.p;
+      S.drag = { kind: 'rect', start: sp.p, sx, sy };
+      return;
+    }
     if (S.tool === 'dim' || S.tool === 'angle') return measureClick(e, w);
     placeObject(S.tool, e, w);
   });
@@ -335,6 +358,28 @@
         }
       }
     }
+    if (M.isPolyShape(so) && so.visible !== false) {
+      const Wp = M.footprint(so);
+      for (let i = 0; i < Wp.length; i++) {
+        if (G.dist(Wp[i], w) < 8 / k) {
+          S.selVertex = i; S.rebuild = true;
+          S.drag = { kind: 'svertex', id: so.id, i, start: w, base: { x: Wp[i].x, y: Wp[i].y } };
+          changed();
+          return;
+        }
+      }
+      for (let i = 0; i < Wp.length; i++) {
+        const m = G.mid(Wp[i], Wp[(i + 1) % Wp.length]);
+        if (G.dist(m, w) < 7 / k) {
+          Wp.splice(i + 1, 0, m);
+          M.setShapeVertices(so, Wp);
+          S.selVertex = i + 1; S.rebuild = true;
+          S.drag = { kind: 'svertex', id: so.id, i: i + 1, moved: true, start: w, base: { x: m.x, y: m.y } };
+          changed();
+          return;
+        }
+      }
+    }
     if (so && (so.type === 'dim' || so.type === 'angle')) {
       for (const key of ['a', 'b', 'c']) {
         if (so[key] && G.dist(M.resolvePt(p, so[key]), w) < 8 / k) { const b = M.resolvePt(p, so[key]); S.drag = { kind: 'pt', id: so.id, key, start: w, base: b }; return; }
@@ -342,6 +387,7 @@
     }
     const hit = hitTest(w);
     if (hit) {
+      if (hit.id === S.sel && S.selVertex >= 0) { S.selVertex = -1; S.rebuild = true; }
       select(hit.id);
       if (hit.type === 'dim' || hit.type === 'angle') {
         S.drag = { kind: 'movePts', id: hit.id, start: w, base: w, orig: JSON.parse(JSON.stringify({ a: hit.a, b: hit.b, c: hit.c })) };
@@ -360,7 +406,7 @@
     const pv = S.preview;
     let sp = snapPoint(w, { noObjects: true, noWalls: true }, e);
     if (e.shiftKey && pv.pts.length) sp = { p: constrain45(pv.pts[pv.pts.length - 1], sp.p), kind: 'grid' };
-    if (pv.pts.length >= 3 && G.dist(sp.p, pv.pts[0]) * S.view.k < 10) return closeRoom();
+    if (pv.pts.length >= 3 && G.dist(sp.p, pv.pts[0]) * S.view.k < 10) return closePoly();
     const last = pv.pts[pv.pts.length - 1];
     if (last && G.dist(last, sp.p) < 1e-6) return;
     pv.pts.push(sp.p);
@@ -372,9 +418,22 @@
     const q = G.add(from, G.mul(G.dir(a), L));
     return P().settings.snapGrid && a % 90 === 0 ? gridSnap(q) : q;
   }
-  function closeRoom() {
+  function closePoly() {
     const pts = S.preview.pts;
     if (pts.length < 3) return;
+    if (S.tool === 'outline') {
+      const bb = G.bbox(pts);
+      const c = { x: (bb.x0 + bb.x1) / 2, y: (bb.y0 + bb.y1) / 2 };
+      // yaw 90: local u = +x, v = +y
+      const o = M.create(P(), 'shape', { shape: 'polygon', x: c.x, y: c.y, yaw: 90, w: bb.w, d: bb.h, pts: pts.map((p) => ({ u: p.x - c.x, v: p.y - c.y })) });
+      P().objects.push(o);
+      S.preview.pts = [];
+      commit();
+      S.sel = o.id; S.selVertex = -1; S.rebuild = true;
+      showTab('object');
+      changed();
+      return;
+    }
     P().room.vertices = pts.map((p) => ({ x: p.x, y: p.y }));
     P().room.wallNames = [];
     commit();
@@ -430,6 +489,11 @@
     const d = S.drag, k = S.view.k, p = P();
     if (d) {
       d.moved = true;
+      if (d.kind === 'rect') {
+        S.preview.mouse = snapPoint(w, {}, e).p;
+        req();
+        return;
+      }
       if (d.kind === 'pan') {
         S.view.cx = d.cx0 - (sx - d.sx) / k;
         S.view.cy = d.cy0 + (sy - d.sy) / k;
@@ -466,6 +530,17 @@
           S.snap = sp.kind === 'anchor' ? sp : null;
           p.room.vertices[d.i] = { x: sp.p.x, y: sp.p.y };
         }
+      } else if (d.kind === 'svertex') {
+        const o = get(d.id);
+        const st = straight(d, w, e);
+        let q;
+        if (st) { S.snap = null; q = snapFree(st.p, st.lock, e); }
+        else {
+          const sp = snapPoint(w, { exclude: d.id }, e);
+          S.snap = sp.kind === 'grid' || sp.kind === 'free' ? null : sp;
+          q = sp.p;
+        }
+        if (o) { const Wp = M.footprint(o); Wp[d.i] = q; M.setShapeVertices(o, Wp); }
       } else if (d.kind === 'pt') {
         const o = get(d.id);
         const st = straight(d, w, e);
@@ -500,9 +575,9 @@
       if (S.sel === 'room' && p.room.vertices.some((v) => G.dist(v, w) < 8 / k)) cur = 'move';
       svg.style.cursor = S.space ? 'grab' : cur;
       if (hv !== S.hover) { S.hover = hv; req(); }
-    } else if (S.tool === 'room' || S.tool === 'dim' || S.tool === 'angle') {
+    } else if (['room', 'outline', 'shape', 'dim', 'angle'].includes(S.tool)) {
       let sp = snapPoint(w, S.tool === 'room' ? { noObjects: true, noWalls: true } : {}, e);
-      if (S.tool === 'room' && e.shiftKey && S.preview.pts.length) sp = { p: constrain45(S.preview.pts[S.preview.pts.length - 1], sp.p), kind: 'grid' };
+      if ((S.tool === 'room' || S.tool === 'outline') && e.shiftKey && S.preview.pts.length) sp = { p: constrain45(S.preview.pts[S.preview.pts.length - 1], sp.p), kind: 'grid' };
       S.snap = sp.kind === 'grid' || sp.kind === 'free' ? null : sp;
       S.preview.mouse = sp.p;
       req();
@@ -513,16 +588,33 @@
     const d = S.drag;
     S.drag = null;
     S.guide = null;
+    if (d && d.kind === 'rect') { finishRect(d); return; }
     S.snap = S.tool === 'select' ? null : S.snap;
     if (d && d.moved && d.kind !== 'pan') commit();
     if (S.tool === 'select') svg.style.cursor = 'default';
     req();
   };
+  function finishRect(d) {
+    const a = d.start, b = S.preview.mouse || a;
+    S.preview.rect = null;
+    let o;
+    if (Math.abs(b.x - a.x) * S.view.k < 6 || Math.abs(b.y - a.y) * S.view.k < 6) {
+      o = M.create(P(), 'shape', { x: a.x, y: a.y });
+      moveObject(o, a, {});
+    } else {
+      o = M.create(P(), 'shape', { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, yaw: 90, w: Math.abs(b.x - a.x), d: Math.abs(b.y - a.y) });
+    }
+    P().objects.push(o);
+    commit();
+    S.sel = o.id; S.selVertex = -1; S.rebuild = true;
+    showTab('object');
+    changed();
+  }
   svg.addEventListener('pointerup', endDrag);
   svg.addEventListener('pointercancel', endDrag);
   svg.addEventListener('pointerleave', () => { if (S.hover) { S.hover = null; req(); } });
   svg.addEventListener('dblclick', (e) => {
-    if (S.tool === 'room' && S.preview.pts.length >= 3) closeRoom();
+    if ((S.tool === 'room' || S.tool === 'outline') && S.preview.pts.length >= 3) closePoly();
   });
   svg.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -562,7 +654,7 @@
       else { setTool('select'); select(null); }
       return;
     }
-    if (e.key === 'Enter' && S.tool === 'room') { closeRoom(); return; }
+    if (e.key === 'Enter' && (S.tool === 'room' || S.tool === 'outline')) { closePoly(); return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelection(); return; }
     if (e.key.startsWith('Arrow')) {
       e.preventDefault();
@@ -588,7 +680,11 @@
     } else {
       const o = selObj();
       if (!o) return;
-      if (M.isSolid(o)) { o.x += dx; o.y += dy; }
+      if (M.isPolyShape(o) && S.selVertex >= 0) {
+        const Wp = M.footprint(o);
+        Wp[S.selVertex] = { x: Wp[S.selVertex].x + dx, y: Wp[S.selVertex].y + dy };
+        M.setShapeVertices(o, Wp);
+      } else if (M.isSolid(o)) { o.x += dx; o.y += dy; }
       else for (const k of ['a', 'b', 'c']) if (o[k]) { o[k].x += dx; o[k].y += dy; delete o[k].ref; }
     }
     commit();
@@ -609,8 +705,19 @@
     }
     const o = selObj();
     if (!o) return;
+    if (M.isPolyShape(o) && S.selVertex >= 0) {
+      if (o.pts.length > 3) removeShapeVertex(o, S.selVertex);
+      return;
+    }
     p.objects = p.objects.filter((x) => x !== o);
     S.sel = null; S.rebuild = true;
+    commit(); changed();
+  }
+  function removeShapeVertex(o, i) {
+    const Wp = M.footprint(o);
+    Wp.splice(i, 1);
+    M.setShapeVertices(o, Wp);
+    S.selVertex = -1; S.rebuild = true;
     commit(); changed();
   }
   function duplicate() {
@@ -640,6 +747,8 @@
     const q = G.reflect(o, a, b);
     c.x = q.x; c.y = q.y;
     c.yaw = G.normDeg(2 * l.yaw - o.yaw);
+    if (c.pts) c.pts = c.pts.map((q) => ({ u: -q.u, v: q.v }));
+    if (c.type === 'shape' && c.shape === 'door') c.flip = !c.flip;
     c.name = mirroredName(o.name);
     P().objects.push(c);
     S.sel = c.id; S.rebuild = true;
@@ -669,7 +778,7 @@
   const GROUPS = [
     ['Sources and listeners', ['speaker', 'listener']],
     ['Treatment', ['panel', 'trap', 'cloud', 'rug']],
-    ['Furniture', ['desk', 'box']],
+    ['Furniture and reference', ['desk', 'shape', 'box']],
     ['Measurements', ['dim', 'angle']],
   ];
   function marbleColor(o, an) {
@@ -678,6 +787,7 @@
       return R.speakerColor(Math.max(0, i));
     }
     if (o.type === 'dim' || o.type === 'angle') return '#1565c0';
+    if (o.type === 'shape') return (M.COLORS[o.color] || M.COLORS.gray)[1];
     return (R.STYLE[o.type] || ['#ccc', '#666'])[1];
   }
   function valueText(o) {
@@ -774,7 +884,10 @@
           <p class="note">Pick a tool in the toolbar and click in the drawing to add objects. Click an object, or its row on the left, to edit its dimensions, height and orientation. All values are in centimetres and degrees; facing 0° points along +x, counter-clockwise.</p>
           <div class="btns"><button data-act="selroom">Edit room</button></div>`;
       } else {
-        const fields = M.FIELDS[o.type] || [];
+        const fields = (M.FIELDS[o.type] || []).filter((f) => f.k !== 'flip' || o.shape === 'door');
+        const preset = o.type === 'shape'
+          ? `<table class="kv"><tr><td class="l">Preset</td><td class="in" style="width:160px"><select data-preset><option value="">Choose…</option>${M.PRESETS.map((q, i) => `<option value="${i}">${R.esc(q[0])}</option>`).join('')}</select></td></tr></table>`
+          : '';
         let extra = '';
         if (o.type === 'speaker') {
           extra = `<div class="sec"><h3>Acoustic centre</h3><table class="kv">
@@ -793,8 +906,10 @@
         el.innerHTML = `
           <div class="namerow"><span class="marble" style="background:${marbleColor(o)}"></span><input type="text" data-k="name"></div>
           <div class="typ">${M.TYPES[o.type].label}</div>
+          ${preset}
           <table class="kv">${fields.map(fieldRow).join('')}</table>
           ${extra}
+          ${o.type === 'shape' ? shapeCorners(o) : ''}
           <div class="btns">
             ${o.type === 'speaker' && hasL ? '<button data-act="aim">Aim at listener</button>' : ''}
             ${M.isSolid(o) && hasL && o.type !== 'listener' ? '<button data-act="mirror" title="Copy mirrored across the listener\'s facing axis">Mirror copy</button>' : ''}
@@ -807,6 +922,15 @@
     refreshProps();
   }
 
+  function shapeCorners(o) {
+    if (!M.isPolyShape(o)) return '<p class="note">Set Outline to <b>polygon</b> to edit individual corners.</p>';
+    const n = o.pts.length;
+    const rows = o.pts.map((_, i) => `<tr${S.selVertex === i ? ' style="background:var(--accent-soft)"' : ''}><td>${i + 1}</td><td>${numIn('px' + i)}</td><td>${numIn('py' + i)}</td>` +
+      `<td>${n > 3 ? `<button class="x" data-delp="${i}" title="Remove corner">×</button>` : ''}</td></tr>`).join('');
+    return `<div class="sec"><h3>Corners</h3><table class="vt"><tr><th>#</th><th>X</th><th>Y</th><th></th></tr>${rows}</table>
+      <p class="note">Room coordinates in cm; expressions work. In the drawing, drag the square handles, click a ⊕ midpoint to add a corner, and press Delete to remove the active one. Shift while dragging moves a corner straight.</p></div>`;
+  }
+
   function getField(o, k) {
     const p = P();
     if (k === 'pname') return p.name || '';
@@ -815,6 +939,7 @@
     if (/^wn\d+$/.test(k)) return p.room.wallNames[+k.slice(2)] || '';
     if (!o) return '';
     if (k === 'sx' || k === 'sy') return M.source(o)[k[1]];
+    if (/^p[xy]\d+$/.test(k)) { const q = M.isPolyShape(o) && M.footprint(o)[+k.slice(2)]; return q ? q[k[1]] : ''; }
     if (/^[abc]\.[xy]$/.test(k)) return o[k[0]] ? M.resolvePt(p, o[k[0]])[k[2]] : '';
     return o[k];
   }
@@ -825,6 +950,14 @@
     if (/^v[xy]\d+$/.test(k)) { const v = p.room.vertices[+k.slice(2)]; if (v) v[k[1]] = val; return; }
     if (/^wn\d+$/.test(k)) { p.room.wallNames[+k.slice(2)] = val; return; }
     if (!o) return;
+    if (/^p[xy]\d+$/.test(k)) {
+      if (!M.isPolyShape(o)) return;
+      const Wp = M.footprint(o), i = +k.slice(2);
+      if (!Wp[i]) return;
+      Wp[i] = Object.assign({}, Wp[i], { [k[1]]: val });
+      M.setShapeVertices(o, Wp);
+      return;
+    }
     if (k === 'sx' || k === 'sy') {
       const s = M.source(o);
       const d = val - s[k[1]];
@@ -839,6 +972,20 @@
       return;
     }
     if (k === 'yaw') { o.yaw = G.normDeg(val); if (o.type === 'speaker') o.aim = false; return; }
+    if (o.type === 'shape') {
+      if (k === 'shape') {
+        if (val === 'polygon' && !(o.pts && o.pts.length >= 3)) o.pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => ({ u: (u * o.w) / 2, v: (v * o.d) / 2 }));
+        if (val === 'door') o.d = o.w;
+        S.rebuild = true;
+      }
+      if ((k === 'w' || k === 'd') && val > 0) {
+        if (o.shape === 'polygon' && o.pts) {
+          const r = val / (o[k] || 1);
+          o.pts = o.pts.map((q) => (k === 'w' ? { u: q.u * r, v: q.v } : { u: q.u, v: q.v * r }));
+        }
+        if (o.shape === 'door') { o.w = val; o.d = val; return; }
+      }
+    }
     if (['w', 'd', 'h', 'r', 'hDisp', 'vDisp'].includes(k)) val = Math.max(k === 'hDisp' || k === 'vDisp' ? 1 : 0.1, val);
     if (k === 'hDisp' || k === 'vDisp') val = Math.min(360, val);
     o[k] = val;
@@ -888,6 +1035,25 @@
 
   $('#pane-object').addEventListener('change', (e) => {
     const t = e.target;
+    if (t.dataset.preset !== undefined) {
+      const o = selObj(), q = M.PRESETS[+t.value];
+      if (!o || !q) return;
+      const [name, shape, color, w, d, h, z] = q;
+      const presetNames = M.PRESETS.map((x) => x[0]);
+      if (/^Shape \d+$/.test(o.name) || presetNames.some((n) => o.name === n || o.name.startsWith(n + ' '))) {
+        o.name = P().objects.some((x) => x !== o && x.name === name) ? M.uniqueName(P(), name) : name;
+      }
+      const mount = mountedWall(o);
+      Object.assign(o, { shape, color, w, d, h, z });
+      if (shape !== 'polygon') delete o.pts;
+      // Keep wall-mounted things on their wall; otherwise try to snap with the new size.
+      if (mount) Object.assign(o, M.wallPlacement(P().room, mount.i, mount.t, o));
+      else if (P().settings.snapWalls) { const r = wallSnap(o, { x: o.x, y: o.y }); if (r) Object.assign(o, r); }
+      S.rebuild = true;
+      commit();
+      changed();
+      return;
+    }
     const k = t.dataset.k;
     if (!k) return;
     const o = selObj();
@@ -905,9 +1071,14 @@
     changed();
   });
   $('#pane-object').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-act], [data-delv]');
+    const b = e.target.closest('[data-act], [data-delv], [data-delp]');
     if (!b) return;
     const p = P();
+    if (b.dataset.delp !== undefined) {
+      const o = selObj();
+      if (M.isPolyShape(o) && o.pts.length > 3) removeShapeVertex(o, +b.dataset.delp);
+      return;
+    }
     if (b.dataset.delv !== undefined) {
       const i = +b.dataset.delv;
       if (p.room.vertices.length > 3) {
