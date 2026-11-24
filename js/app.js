@@ -158,6 +158,12 @@
     const p = P();
     let pts = p.room.vertices.slice();
     for (const o of p.objects) if (M.isSolid(o) && o.visible !== false) pts.push(...M.footprint(o));
+    if (p.settings.images && p.settings.refl && p.room.vertices.length > 2) {   // include mirror-image speakers
+      const V = p.room.vertices;
+      for (const r of A.compute(p).refl) {
+        if (r.surface === 'wall') pts.push(...M.footprint(r.spk).map((q) => G.reflect(q, V[r.wall], V[(r.wall + 1) % V.length])));
+      }
+    }
     if (!pts.length) pts = [{ x: 0, y: 0 }, { x: 400, y: 300 }];
     const bb = G.bbox(pts);
     const pad = 70;
@@ -1228,7 +1234,7 @@
     ['Geometry overlays', [
       ['cones', 'Speaker dispersion and axis'], ['triangle', 'Listening triangle'], ['direct', 'Direct paths (all pairs)'],
       ['refl', 'First reflections: walls'], ['reflCeil', 'First reflections: ceiling'], ['reflFloor', 'First reflections: floor'],
-      ['reflLabels', 'Incidence angles at reflection points'], ['hideCovered', 'Hide reflections already covered'], ['hideOutside', 'Hide reflections outside dispersion'],
+      ['reflLabels', 'Incidence angles at reflection points'], ['images', 'Mirror-image speakers outside the walls'], ['hideCovered', 'Hide reflections already covered'], ['hideOutside', 'Hide reflections outside dispersion'],
     ]],
   ];
   function buildViewPane() {

@@ -207,7 +207,7 @@
   M.DEFAULT_SETTINGS = {
     grid: true, axes: true, snapGrid: true, gridStep: 5, snapWalls: true, labels: true,
     wallDims: true, liveDims: true, cones: true, refl: true, reflCeil: true, reflFloor: false,
-    reflLabels: true, hideCovered: false, hideOutside: false, triangle: true, direct: false,
+    reflLabels: true, images: false, hideCovered: false, hideOutside: false, triangle: true, direct: false,
     pair: { a: '', b: '', l: '' },
   };
 

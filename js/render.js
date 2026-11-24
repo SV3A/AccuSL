@@ -231,6 +231,39 @@
       return true;
     };
     const refl = an.refl.filter(reflVisible);
+
+    // Mirror-image speakers: each visible wall reflection's speaker mirrored across that wall.
+    // The image's acoustic centre lies on the straight line through the reflection point to the listener.
+    if (st.images) {
+      const g = [], labs = [], seen = new Set();
+      for (const r of refl) {
+        if (r.surface !== 'wall') continue;
+        const col = SPK[r.si % SPK.length];
+        const a = V[r.wall], b = V[(r.wall + 1) % V.length];
+        const Si = G.reflect(r.S, a, b);
+        const si = T(Si), p = T(r.P);
+        g.push(`<line x1="${f(si.x)}" y1="${f(si.y)}" x2="${f(p.x)}" y2="${f(p.y)}" stroke="${col}" stroke-width="0.9" stroke-opacity="0.55" stroke-dasharray="2 3"/>`);
+        const key = r.spk.id + '|' + r.wall;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const s = r.spk;
+        const fp = M.footprint(s).map((q) => G.reflect(q, a, b));
+        const f1 = T(G.reflect(M.local(s, -s.w / 2, s.d / 2), a, b)), f2 = T(G.reflect(M.local(s, s.w / 2, s.d / 2), a, b));
+        g.push(`<polygon points="${pts(fp)}" fill="#fff" fill-opacity="0.6" stroke="${col}" stroke-opacity="0.7" stroke-width="0.9" stroke-dasharray="3 2"/>`);
+        g.push(`<line x1="${f(f1.x)}" y1="${f(f1.y)}" x2="${f(f2.x)}" y2="${f(f2.y)}" stroke="${col}" stroke-opacity="0.7" stroke-width="2" stroke-linecap="round"/>`);
+        g.push(`<circle cx="${f(si.x)}" cy="${f(si.y)}" r="3" fill="#fff" stroke="${col}" stroke-width="1.3"/>`);
+        if (st.labels) {
+          const out = { x: -N[r.wall].x, y: N[r.wall].y };   // outward, screen coords
+          const bb = G.bbox(fp.map(T));
+          const lx = out.x > 0.7 ? bb.x1 + 6 : out.x < -0.7 ? bb.x0 - 6 : (bb.x0 + bb.x1) / 2;
+          const ly = out.y > 0.7 ? bb.y1 + 13 : out.y < -0.7 ? bb.y0 - 6 : (bb.y0 + bb.y1) / 2 + 4;
+          const anchor = out.x > 0.7 ? 'start' : out.x < -0.7 ? 'end' : 'middle';
+          labs.push(txt(lx, ly, s.name + '′', { size: 10.5, color: col, anchor }));
+        }
+      }
+      o.push(g.join(''));
+      o.push(`<g ${FONT}>${labs.join('')}</g>`);
+    }
     {
       const lines = [], marks = [], labs = [];
       for (const r of refl) {
