@@ -970,9 +970,13 @@
           <div class="btns"><button data-act="selroom">Edit room</button></div>`;
       } else {
         const fields = (M.FIELDS[o.type] || []).filter((f) => f.k !== 'flip' || o.shape === 'door');
+        const nSpk = P().objects.filter((x) => x.type === 'speaker').length;
         const preset = o.type === 'shape'
           ? `<table class="kv"><tr><td class="l">Preset</td><td class="in" style="width:160px"><select data-preset><option value="">Choose…</option>${M.PRESETS.map((q, i) => `<option value="${i}">${R.esc(q[0])}</option>`).join('')}</select></td></tr></table>`
-          : '';
+          : o.type === 'speaker'
+            ? `<table class="kv"><tr><td class="l">Model</td><td class="in" style="width:180px"><select data-spkmodel>${M.SPEAKERS.some((m) => m.name === o.model) ? '' : '<option value="" selected>Custom</option>'}${M.SPEAKERS.map((m, i) => `<option value="${i}"${m.name === o.model ? ' selected' : ''}>${R.esc(m.name)}</option>`).join('')}</select></td></tr></table>
+              ${nSpk > 1 && M.SPEAKERS.some((m) => m.name === o.model) ? '<div class="btns" style="margin:4px 0 6px"><button data-act="spkall">Use this model for all speakers</button></div>' : ''}`
+            : '';
         let extra = '';
         if (o.type === 'speaker') {
           extra = `<div class="sec"><h3>Acoustic centre</h3><table class="kv">
@@ -1042,6 +1046,10 @@
       Wp[i] = Object.assign({}, Wp[i], { [k[1]]: val });
       M.setShapeVertices(o, Wp);
       return;
+    }
+    if (o.type === 'speaker' && ['w', 'd', 'h', 'tweeter', 'hDisp', 'vDisp'].includes(k) && o.model) {
+      const m = M.SPEAKERS.find((x) => x.name === o.model);
+      if (!m || Math.abs(m[k] - val) > 1e-9) { o.model = ''; S.rebuild = true; }
     }
     if (k === 'sx' || k === 'sy') {
       const s = M.source(o);
@@ -1120,6 +1128,14 @@
 
   $('#pane-object').addEventListener('change', (e) => {
     const t = e.target;
+    if (t.dataset.spkmodel !== undefined) {
+      const o = selObj(), m = M.SPEAKERS[+t.value];
+      if (!o || !m || t.value === '') return;
+      M.applySpeakerModel(o, m);
+      S.rebuild = true;
+      commit(); changed();
+      return;
+    }
     if (t.dataset.preset !== undefined) {
       const o = selObj(), q = M.PRESETS[+t.value];
       if (!o || !q) return;
@@ -1180,6 +1196,12 @@
     else if (act === 'mirror') mirrorCopy();
     else if (act === 'selroom') select('room');
     else if (act === 'aim' && o) { M.aimAt(o, listenerFor()); commit(); changed(); }
+    else if (act === 'spkall' && o) {
+      const m = M.SPEAKERS.find((x) => x.name === o.model);
+      if (!m) return;
+      for (const s of p.objects) if (s.type === 'speaker' && s !== o) M.applySpeakerModel(s, m);
+      commit(); changed();
+    }
     else if (act === 'rect') {
       const w = evalExpr($('#rw').value), d = evalExpr($('#rd').value);
       if (!w || !d) return;

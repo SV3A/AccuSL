@@ -8,7 +8,7 @@
   const M = (RA.model = {});
 
   M.TYPES = {
-    speaker: { label: 'Speaker', def: { w: 20, d: 25, h: 35, z: 85, yaw: 0, tweeter: 25, hDisp: 90, vDisp: 60, aim: false, absorber: false } },
+    speaker: { label: 'Speaker', def: { model: 'Neumann KH 120 II', w: 18.2, d: 22.7, h: 28.7, z: 85, yaw: 0, tweeter: 16.6, hDisp: 100, vDisp: 80, aim: false, absorber: false } },
     listener: { label: 'Listener', def: { z: 115, yaw: 0, r: 9, absorber: false } },
     desk: { label: 'Desk', def: { w: 140, d: 70, h: 75, z: 0, yaw: 0, absorber: false } },
     panel: { label: 'Panel', def: { w: 60, d: 10, h: 120, z: 60, yaw: 0, absorber: true } },
@@ -61,6 +61,25 @@
   };
 
   // Typical sizes for reference objects: [name, outline, colour, w, d, h, z]
+  // Speaker models: cabinet width x depth x height and acoustic centre above the bottom (cm).
+  // The acoustic axis is assumed to be centred left-right on the front baffle.
+  M.SPEAKERS = [
+    // Datasheet: 287 x 182 x 227 mm, acoustic axis 91 mm from the side / 166 mm from the bottom.
+    // Dispersion = full -6 dB beamwidth read from Neumann's isobar plots, typical over 2-10 kHz
+    // (horizontal about ±50°, narrowing to ±45° at 10 kHz; vertical about ±40°).
+    { name: 'Neumann KH 120 II', w: 18.2, d: 22.7, h: 28.7, tweeter: 16.6, hDisp: 100, vDisp: 80 },
+    { name: 'Generic', w: 20, d: 25, h: 35, tweeter: 25, hDisp: 90, vDisp: 60 },
+  ];
+  // Switch a speaker to a model, keeping its acoustic centre where it is in 3D.
+  M.applySpeakerModel = (o, m) => {
+    const src = M.source(o);
+    Object.assign(o, { model: m.name, w: m.w, d: m.d, h: m.h, tweeter: m.tweeter, hDisp: m.hDisp, vDisp: m.vDisp });
+    const now = M.source(o);
+    o.x += src.x - now.x;
+    o.y += src.y - now.y;
+    o.z = Math.max(0, src.z - o.tweeter);
+  };
+
   M.PRESETS = [
     ['Screen / TV', 'rect', 'dark', 145, 8, 85, 70], ['Monitor', 'rect', 'dark', 60, 20, 40, 75], ['Keyboard', 'rect', 'gray', 45, 15, 3, 75],
     ['Mixing console', 'rect', 'dark', 90, 50, 10, 75], ['Sofa', 'rect', 'blue', 200, 90, 85, 0], ['Armchair', 'rect', 'blue', 85, 85, 85, 0],
@@ -204,6 +223,7 @@
     for (const o of project.objects) {
       const t = M.TYPES[o.type];
       if (!t) continue;
+      if (o.type === 'speaker' && o.model === undefined && o.w !== undefined) o.model = '';   // saved before models existed
       for (const k in t.def) if (o[k] === undefined) o[k] = t.def[k];
       if (o.visible === undefined) o.visible = true;
       if (!o.id) o.id = M.newId();
@@ -269,8 +289,8 @@
       return o;
     };
     const lis = add('listener', { name: 'Listener', x: 274.5, y: 192.5, z: 115, yaw: 0 });
-    const sl = add('speaker', { name: 'Speaker L', w: 18, d: 24, h: 30, z: 95, tweeter: 22 });
-    const sr = add('speaker', { name: 'Speaker R', w: 18, d: 24, h: 30, z: 95, tweeter: 22 });
+    const sl = add('speaker', { name: 'Speaker L', z: 100.4 });   // KH 120 II, acoustic centre at 117 cm
+    const sr = add('speaker', { name: 'Speaker R', z: 100.4 });
     // Place sources, then aim at the listener.
     for (const [s, y] of [[sl, 251.5], [sr, 133.5]]) {
       s.yaw = 180;
