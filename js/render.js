@@ -88,7 +88,8 @@
       o.push(`<polygon points="${pts(V)}" fill="${COL.roomFill}" stroke="none"/>`);
     }
 
-    // ---- Dispersion cones
+    // ---- Dispersion cones (drawn later: above furniture and reference shapes, below treatment)
+    let coneLayer = '';
     if (st.cones && hasRoom) {
       const bb = G.bbox(V);
       const Rr = Math.hypot(bb.w, bb.h) * 1.3;
@@ -105,7 +106,7 @@
         const ax = T(G.add(S, G.mul(G.dir(s.yaw), Rr)));
         g.push(`<line x1="${f(s0.x)}" y1="${f(s0.y)}" x2="${f(ax.x)}" y2="${f(ax.y)}" stroke="${col}" stroke-opacity="0.6" stroke-width="0.8" stroke-dasharray="1 3"/>`);
       }
-      o.push(`<g clip-path="url(#roomclip)">${g.join('')}</g>`);
+      coneLayer = `<g clip-path="url(#roomclip)">${g.join('')}</g>`;
     }
 
     // ---- Objects (floor level first)
@@ -160,7 +161,9 @@
       } else g.push(label(ob, (bb.x0 + bb.x1) / 2, bb.y0 - 5));
       return g.join('');
     };
-    for (const t of ['rug', 'desk', 'box', 'shape', 'trap', 'panel']) for (const ob of byType(t)) o.push(drawSolid(ob));
+    for (const t of ['rug', 'desk', 'box', 'shape']) for (const ob of byType(t)) o.push(drawSolid(ob));
+    o.push(coneLayer);
+    for (const t of ['trap', 'panel']) for (const ob of byType(t)) o.push(drawSolid(ob));
 
     // ---- Walls on top of floor objects
     if (hasRoom) o.push(`<polygon points="${pts(V)}" fill="none" stroke="${COL.wall}" stroke-width="2.5" stroke-linejoin="miter"/>`);
