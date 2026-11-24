@@ -340,7 +340,8 @@
   function selectDown(e, w, sx, sy) {
     const k = S.view.k, p = P();
     const so = selObj();
-    if (so && M.hasYaw(so) && so.visible !== false && G.dist(R.rotHandle(so, k), w) < 9 / k) {
+    const free = so && !so.locked;
+    if (free && M.hasYaw(so) && so.visible !== false && G.dist(R.rotHandle(so, k), w) < 9 / k) {
       S.drag = { kind: 'rotate', id: so.id };
       return;
     }
@@ -362,7 +363,7 @@
         }
       }
     }
-    if (M.isPolyShape(so) && so.visible !== false) {
+    if (free && M.isPolyShape(so) && so.visible !== false) {
       const Wp = M.footprint(so);
       for (let i = 0; i < Wp.length; i++) {
         if (G.dist(Wp[i], w) < 8 / k) {
@@ -384,7 +385,7 @@
         }
       }
     }
-    if (so && (so.type === 'dim' || so.type === 'angle')) {
+    if (free && (so.type === 'dim' || so.type === 'angle')) {
       for (const key of ['a', 'b', 'c']) {
         if (so[key] && G.dist(M.resolvePt(p, so[key]), w) < 8 / k) { const b = M.resolvePt(p, so[key]); S.drag = { kind: 'pt', id: so.id, key, start: w, base: b }; return; }
       }
@@ -393,6 +394,7 @@
     if (hit) {
       if (hit.id === S.sel && S.selVertex >= 0) { S.selVertex = -1; S.rebuild = true; }
       select(hit.id);
+      if (hit.locked) return;   // locked: select only
       if (hit.type === 'dim' || hit.type === 'angle') {
         S.drag = { kind: 'movePts', id: hit.id, start: w, base: w, orig: JSON.parse(JSON.stringify({ a: hit.a, b: hit.b, c: hit.c })) };
       } else {
@@ -695,6 +697,8 @@
     else zoomAt(S.W / 2, S.H / 2, b.dataset.zoom === 'in' ? 1.25 : 0.8);
   });
 
+  const LOCK_ICON = '<svg class="lock" viewBox="0 0 10 12" width="9" height="11" aria-label="locked"><rect x="1" y="5" width="8" height="6.5" rx="1" fill="currentColor"/><path d="M3 5V3.5a2 2 0 0 1 4 0V5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
+
   // ------------------------------------------------------------------ collapsible side panels
   const SIDES = { objects: 1000, props: 0 };   // auto-hide below this window width on first visit
   const sideKey = (side) => 'roomplanner.ui.' + side + 'Hidden';
@@ -764,7 +768,7 @@
       for (const i of idx) { p.room.vertices[i].x += dx; p.room.vertices[i].y += dy; }
     } else {
       const o = selObj();
-      if (!o) return;
+      if (!o || o.locked) return;
       if (M.isPolyShape(o) && S.selVertex >= 0) {
         const Wp = M.footprint(o);
         Wp[S.selVertex] = { x: Wp[S.selVertex].x + dx, y: Wp[S.selVertex].y + dy };
@@ -810,6 +814,7 @@
     if (!o) return;
     const c = JSON.parse(JSON.stringify(o));
     c.id = M.newId();
+    delete c.locked;
     c.name = M.uniqueName(P(), M.TYPES[o.type].label);
     if (M.isSolid(c)) { c.x += 20; c.y -= 20; }
     else for (const k of ['a', 'b', 'c']) if (c[k]) { c[k].x += 20; c[k].y -= 20; delete c[k].ref; }
@@ -829,6 +834,7 @@
     const a = { x: l.x, y: l.y }, b = G.add(a, F);
     const c = JSON.parse(JSON.stringify(o));
     c.id = M.newId();
+    delete c.locked;
     const q = G.reflect(o, a, b);
     c.x = q.x; c.y = q.y;
     c.yaw = G.normDeg(2 * l.yaw - o.yaw);
@@ -898,7 +904,7 @@
       h.push(`<div class="grp">${title}</div>`);
       for (const o of items) {
         h.push(`<div class="row${S.sel === o.id ? ' sel' : ''}" data-id="${o.id}"><span class="marble${o.visible === false ? ' off' : ''}" data-vis="${o.id}" title="Show / hide" style="background:${marbleColor(o)}"></span>` +
-          `<span class="txt"><span class="nm">${R.esc(o.name)}</span><span class="val">${valueText(o)}</span></span></div>`);
+          `<span class="txt"><span class="nm">${o.locked ? LOCK_ICON : ''}${R.esc(o.name)}</span><span class="val">${valueText(o)}</span></span></div>`);
       }
     }
     if (!p.objects.length) h.push('<div class="empty" style="padding:12px">No objects yet. Pick a tool in the toolbar and click in the drawing.</div>');
@@ -996,7 +1002,7 @@
           <div class="namerow"><span class="marble" style="background:${marbleColor(o)}"></span><input type="text" data-k="name"></div>
           <div class="typ">${M.TYPES[o.type].label}</div>
           ${preset}
-          <table class="kv">${fields.map(fieldRow).join('')}</table>
+          <table class="kv">${fieldRow({ k: 'locked', l: 'Lock position', kind: 'bool' })}${fields.map(fieldRow).join('')}</table>
           ${extra}
           ${o.type === 'shape' ? shapeCorners(o) : ''}
           <div class="btns">

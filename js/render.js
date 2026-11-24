@@ -310,6 +310,12 @@
       if (selObj && M.isSolid(selObj)) {
         o.push(`<polygon points="${pts(M.footprint(selObj))}" fill="${COL.sel}" fill-opacity="0.08" stroke="${COL.sel}" stroke-width="1.5"/>`);
         if (st.liveDims && hasRoom) o.push(R.liveDims(P, selObj, T, N));
+        if (selObj.locked) {
+          const q = T(R.rotHandle(selObj, k));
+          o.push(`<g transform="translate(${f(q.x - 5)} ${f(q.y - 6)})"><title>Locked</title><rect x="0" y="5" width="10" height="7.5" rx="1.2" fill="${COL.sel}"/><path d="M2.3 5V3.4a2.7 2.7 0 0 1 5.4 0V5" fill="none" stroke="${COL.sel}" stroke-width="1.5"/></g>`);
+        }
+      }
+      if (selObj && M.isSolid(selObj) && !selObj.locked) {
         const hp = R.rotHandle(selObj, k);
         const base = T(selObj.type === 'listener' ? G.add(selObj, G.mul(G.dir(selObj.yaw), selObj.r)) : M.local(selObj, 0, selObj.d / 2));
         const h = T(hp);
@@ -317,7 +323,7 @@
         o.push(`<circle cx="${f(h.x)}" cy="${f(h.y)}" r="5.5" fill="#fff" stroke="${COL.sel}" stroke-width="1.5"/>`);
         o.push(`<path d="M${f(h.x - 2.5)} ${f(h.y)}a2.5 2.5 0 1 1 2.5 2.5" fill="none" stroke="${COL.sel}" stroke-width="1"/>`);
       }
-      if (M.isPolyShape(selObj)) {
+      if (M.isPolyShape(selObj) && !selObj.locked) {
         const Wp = M.footprint(selObj), g = [];
         for (let i = 0; i < Wp.length; i++) {
           const m = T(G.mid(Wp[i], Wp[(i + 1) % Wp.length]));

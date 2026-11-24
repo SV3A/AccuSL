@@ -84,6 +84,7 @@ body.objects-hidden #showobjects, body.props-hidden #showprops { display: block;
 .marble.off { background: #fff !important; }
 .row .txt { min-width: 0; flex: 1; }
 .row .nm { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .nm .lock { color: var(--muted); margin-right: 5px; vertical-align: -1px; }
 .row .val { display: block; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- Tabs and panes */
