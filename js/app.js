@@ -18,7 +18,7 @@
   const ic = (body) => `<svg viewBox="0 0 28 28" fill="none" stroke="#3a3a3a" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round">${body}</svg>`;
   const TOOLS = [
     { id: 'select', label: 'Move', key: 'v', icon: ic('<path d="M8 4v18l4.6-4.4 3.4 7.2 3-1.4-3.4-7.1H22z" fill="#fff"/>'),
-      hint: 'Click to select, drag to move. Drag empty space to pan, scroll to zoom. Round handle rotates (Shift: 15° steps). Hold Alt to place freely.' },
+      hint: 'Click to select, drag to move. Drag empty space to pan, scroll to zoom. Hold Shift while dragging to move straight sideways or up/down. Round handle rotates (Shift: 15° steps). Alt places freely.' },
     { id: 'room', label: 'Room', key: 'w', icon: ic('<path d="M5 6h18v11h-8v6H5z" stroke-width="2"/><rect x="3.5" y="4.5" width="3" height="3" fill="#6557d2" stroke="none"/><rect x="21.5" y="4.5" width="3" height="3" fill="#6557d2" stroke="none"/>'),
       hint: 'Click to place wall corners. Click the first corner or press Enter to close the room. Shift: 45° steps. Esc cancels.' },
     { sep: true },
@@ -226,16 +226,37 @@
   }
   const MOUNTABLE = new Set(['panel', 'trap', 'desk', 'box']);
 
-  function moveObject(o, c, e) {
+  // lock: 'x' or 'y' keeps that coordinate exactly as given (straight dragging).
+  function moveObject(o, c, e, lock) {
     const st = P().settings;
     const free = e && e.altKey;
-    const p = st.snapGrid && !free ? gridSnap(c) : c;
+    const p = st.snapGrid && !free ? gridSnap(c) : { x: c.x, y: c.y };
+    if (lock) p[lock] = c[lock];
     o.x = p.x; o.y = p.y;
     if (st.snapWalls && !free && MOUNTABLE.has(o.type)) {
       const r = wallSnap(o, p);
-      if (r) Object.assign(o, r);
+      if (r && (!lock || Math.abs(r[lock] - c[lock]) < 0.01)) Object.assign(o, r);
     }
   }
+
+  // Shift while dragging: constrain to purely horizontal or vertical movement from the start.
+  function straight(d, w, e) {
+    if (!e.shiftKey || !d.start || !d.base) { S.guide = null; return null; }
+    const dx = w.x - d.start.x, dy = w.y - d.start.y;
+    const horiz = Math.abs(dx) >= Math.abs(dy);
+    S.guide = { p: d.base, horiz };
+    return {
+      p: horiz ? { x: d.base.x + dx, y: d.base.y } : { x: d.base.x, y: d.base.y + dy },
+      lock: horiz ? 'y' : 'x',
+      delta: horiz ? { x: dx, y: 0 } : { x: 0, y: dy },
+    };
+  }
+  const snapFree = (p, lock, e) => {
+    if (!P().settings.snapGrid || e.altKey) return p;
+    const q = gridSnap(p);
+    q[lock] = p[lock];
+    return q;
+  };
 
   // ------------------------------------------------------------------ hit testing
   const HIT_ORDER = ['listener', 'speaker', 'dim', 'angle', 'trap', 'panel', 'box', 'desk', 'rug', 'cloud'];
@@ -299,7 +320,7 @@
     if (S.sel === 'room') {
       const V = p.room.vertices;
       for (let i = 0; i < V.length; i++) {
-        if (G.dist(V[i], w) < 8 / k) { S.selVertex = i; S.drag = { kind: 'vertex', i }; S.rebuild = true; changed(); return; }
+        if (G.dist(V[i], w) < 8 / k) { S.selVertex = i; S.drag = { kind: 'vertex', i, start: w, base: { x: V[i].x, y: V[i].y } }; S.rebuild = true; changed(); return; }
       }
       for (let i = 0; i < V.length; i++) {
         const m = G.mid(V[i], V[(i + 1) % V.length]);
@@ -307,7 +328,7 @@
           V.splice(i + 1, 0, { x: m.x, y: m.y });
           p.room.wallNames.splice(i + 1, 0, '');
           S.selVertex = i + 1;
-          S.drag = { kind: 'vertex', i: i + 1, moved: true };
+          S.drag = { kind: 'vertex', i: i + 1, moved: true, start: w, base: { x: m.x, y: m.y } };
           S.rebuild = true;
           changed();
           return;
@@ -316,16 +337,16 @@
     }
     if (so && (so.type === 'dim' || so.type === 'angle')) {
       for (const key of ['a', 'b', 'c']) {
-        if (so[key] && G.dist(M.resolvePt(p, so[key]), w) < 8 / k) { S.drag = { kind: 'pt', id: so.id, key }; return; }
+        if (so[key] && G.dist(M.resolvePt(p, so[key]), w) < 8 / k) { const b = M.resolvePt(p, so[key]); S.drag = { kind: 'pt', id: so.id, key, start: w, base: b }; return; }
       }
     }
     const hit = hitTest(w);
     if (hit) {
       select(hit.id);
       if (hit.type === 'dim' || hit.type === 'angle') {
-        S.drag = { kind: 'movePts', id: hit.id, start: w, orig: JSON.parse(JSON.stringify({ a: hit.a, b: hit.b, c: hit.c })) };
+        S.drag = { kind: 'movePts', id: hit.id, start: w, base: w, orig: JSON.parse(JSON.stringify({ a: hit.a, b: hit.b, c: hit.c })) };
       } else {
-        S.drag = { kind: 'move', id: hit.id, off: { x: hit.x - w.x, y: hit.y - w.y } };
+        S.drag = { kind: 'move', id: hit.id, off: { x: hit.x - w.x, y: hit.y - w.y }, start: w, base: { x: hit.x, y: hit.y } };
       }
       svg.style.cursor = 'move';
       return;
@@ -397,7 +418,7 @@
     moveObject(o, { x: w.x, y: w.y }, e);
     p.objects.push(o);
     S.sel = o.id; S.selVertex = -1; S.rebuild = true;
-    S.drag = { kind: 'move', id: o.id, off: { x: 0, y: 0 }, moved: true };
+    S.drag = { kind: 'move', id: o.id, off: { x: o.x - w.x, y: o.y - w.y }, moved: true, start: w, base: { x: o.x, y: o.y } };
     showTab('object');
     changed();
   }
@@ -417,7 +438,8 @@
       }
       if (d.kind === 'move') {
         const o = get(d.id);
-        if (o) { moveObject(o, { x: w.x + d.off.x, y: w.y + d.off.y }, e); }
+        const st = straight(d, w, e);
+        if (o) { if (st) moveObject(o, st.p, e, st.lock); else moveObject(o, { x: w.x + d.off.x, y: w.y + d.off.y }, e); }
       } else if (d.kind === 'rotate') {
         const o = get(d.id);
         if (o) {
@@ -435,19 +457,32 @@
           } else o.yaw = a;
         }
       } else if (d.kind === 'vertex') {
-        const sp = snapPoint(w, { excludeVertex: d.i, noWalls: true }, e);
-        S.snap = sp.kind === 'anchor' ? sp : null;
-        p.room.vertices[d.i] = { x: sp.p.x, y: sp.p.y };
+        const st = straight(d, w, e);
+        if (st) {
+          S.snap = null;
+          p.room.vertices[d.i] = snapFree(st.p, st.lock, e);
+        } else {
+          const sp = snapPoint(w, { excludeVertex: d.i, noWalls: true }, e);
+          S.snap = sp.kind === 'anchor' ? sp : null;
+          p.room.vertices[d.i] = { x: sp.p.x, y: sp.p.y };
+        }
       } else if (d.kind === 'pt') {
         const o = get(d.id);
-        const sp = snapPoint(w, { exclude: d.id }, e);
-        S.snap = sp.kind !== 'grid' ? sp : null;
-        o[d.key] = { x: sp.p.x, y: sp.p.y };
-        if (sp.ref) o[d.key].ref = sp.ref;
+        const st = straight(d, w, e);
+        if (st) {
+          S.snap = null;
+          o[d.key] = snapFree(st.p, st.lock, e);
+        } else {
+          const sp = snapPoint(w, { exclude: d.id }, e);
+          S.snap = sp.kind !== 'grid' ? sp : null;
+          o[d.key] = { x: sp.p.x, y: sp.p.y };
+          if (sp.ref) o[d.key].ref = sp.ref;
+        }
       } else if (d.kind === 'movePts') {
         const o = get(d.id);
-        let dl = G.sub(w, d.start);
-        if (p.settings.snapGrid && !e.altKey) dl = gridSnap(dl);
+        const st = straight(d, w, e);
+        let dl = st ? st.delta : G.sub(w, d.start);
+        if (p.settings.snapGrid && !e.altKey) dl = st ? snapFree(dl, st.lock, e) : gridSnap(dl);
         for (const key of ['a', 'b', 'c']) if (d.orig[key]) o[key] = { x: d.orig[key].x + dl.x, y: d.orig[key].y + dl.y };
       }
       changed();
@@ -477,6 +512,7 @@
   const endDrag = () => {
     const d = S.drag;
     S.drag = null;
+    S.guide = null;
     S.snap = S.tool === 'select' ? null : S.snap;
     if (d && d.moved && d.kind !== 'pan') commit();
     if (S.tool === 'select') svg.style.cursor = 'default';
@@ -1073,7 +1109,7 @@
     svg.setAttribute('viewBox', `0 0 ${S.W} ${S.H}`);
     svg.innerHTML = R.scene({
       project: P(), view: S.view, W: S.W, H: S.H, analysis: S.an, sel: S.sel, selVertex: S.selVertex,
-      hover: S.drag ? null : S.hover, hl: S.hl, preview: S.tool === S.preview.tool ? S.preview : null, snap: S.snap,
+      hover: S.drag ? null : S.hover, hl: S.hl, preview: S.tool === S.preview.tool ? S.preview : null, snap: S.snap, guide: S.guide,
     });
     if (S.dirty) {
       renderList();

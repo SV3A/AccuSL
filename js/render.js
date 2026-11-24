@@ -336,6 +336,12 @@
         if (pv.tool === 'angle' && pv.pts.length === 1) o.push(`<g ${FONT}>${drawDim(pv.pts[0], pv.mouse, true, true)}</g>`);
         if (pv.tool === 'angle' && pv.pts.length === 2) o.push(`<g ${FONT}>${drawAngle(pv.pts[0], pv.pts[1], pv.mouse, true, true)}</g>`);
       }
+      if (c.guide) {
+        const q = T(c.guide.p);
+        o.push(c.guide.horiz
+          ? `<line x1="0" y1="${f(q.y)}" x2="${W}" y2="${f(q.y)}" stroke="${COL.sel}" stroke-width="1" stroke-dasharray="6 4" stroke-opacity="0.7"/>`
+          : `<line x1="${f(q.x)}" y1="0" x2="${f(q.x)}" y2="${H}" stroke="${COL.sel}" stroke-width="1" stroke-dasharray="6 4" stroke-opacity="0.7"/>`);
+      }
       if (c.snap && c.snap.kind === 'anchor') {
         const q = T(c.snap.p);
         o.push(`<circle cx="${f(q.x)}" cy="${f(q.y)}" r="7" fill="none" stroke="${COL.sel}" stroke-width="1.5"/>`);
