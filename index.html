@@ -23,10 +23,12 @@
 </header>
 <main>
   <aside id="algebra">
-    <div class="panel-head">Objects</div>
+    <div class="panel-head">Objects<button class="collapse" data-side="objects" title="Hide objects list (\)">&lsaquo;</button></div>
     <div id="objlist"></div>
   </aside>
   <section id="view">
+    <button id="showobjects" data-side="objects" title="Show objects list (\)">&rsaquo; Objects</button>
+    <button id="showprops" data-side="props" title="Show side panel (Shift+\)">Properties &lsaquo;</button>
     <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
     <div id="zoombtns">
       <button data-zoom="in" title="Zoom in">+</button>
@@ -40,6 +42,7 @@
       <button data-tab="object" class="on">Object</button>
       <button data-tab="view">View</button>
       <button data-tab="analysis">Analysis</button>
+      <button class="collapse" data-side="props" title="Hide side panel (Shift+\)">&rsaquo;</button>
     </div>
     <div class="pane" id="pane-object"></div>
     <div class="pane" id="pane-view" hidden></div>

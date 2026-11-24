@@ -75,7 +75,10 @@
   const selObj = () => (S.sel && S.sel !== 'room' ? get(S.sel) : null);
   function select(id) {
     if (S.sel !== id) { S.sel = id; S.selVertex = -1; S.rebuild = true; }
-    if (id) showTab('object');
+    if (id) {
+      showTab('object');
+      if (document.body.classList.contains('props-hidden')) setSideHidden('props', false);
+    }
     changed();
   }
   function changed() { S.dirty = true; req(); }
@@ -692,6 +695,24 @@
     else zoomAt(S.W / 2, S.H / 2, b.dataset.zoom === 'in' ? 1.25 : 0.8);
   });
 
+  // ------------------------------------------------------------------ collapsible side panels
+  const SIDES = { objects: 1000, props: 0 };   // auto-hide below this window width on first visit
+  const sideKey = (side) => 'roomplanner.ui.' + side + 'Hidden';
+  function setSideHidden(side, hidden) {
+    document.body.classList.toggle(side + '-hidden', hidden);
+    try { localStorage.setItem(sideKey(side), hidden ? '1' : '0'); } catch (e) { /* storage unavailable */ }
+  }
+  const toggleSide = (side) => setSideHidden(side, !document.body.classList.contains(side + '-hidden'));
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-side]');
+    if (b) toggleSide(b.dataset.side);
+  });
+  for (const side in SIDES) {
+    let saved = null;
+    try { saved = localStorage.getItem(sideKey(side)); } catch (e) { saved = null; }
+    setSideHidden(side, saved === null ? window.innerWidth < SIDES[side] : saved === '1');
+  }
+
   // ------------------------------------------------------------------ keyboard
   document.addEventListener('keydown', (e) => {
     const inField = e.target.matches && e.target.matches('input, select, textarea');
@@ -727,6 +748,8 @@
       return;
     }
     if (key === 'f') { fit(); return; }
+    if (e.key === '\\') { toggleSide('objects'); return; }
+    if (e.key === '|') { toggleSide('props'); return; }
     const t = TOOLS.find((x) => x.key === key);
     if (t) setTool(t.id);
   });
