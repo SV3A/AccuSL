@@ -117,17 +117,18 @@
     for (let i = 0; i < n; i++) planes.push({ kind: 'wall', i, a: V[i], b: V[(i + 1) % n], n: N[i], name: M.wallName(room, i), len: G.dist(V[i], V[(i + 1) % n]) });
     planes.push({ kind: 'floor', name: 'Floor', z: 0 });
     planes.push({ kind: 'ceiling', name: 'Ceiling', z: H });
-    const desks = P.objects.filter((o) => o.type === 'desk' && vis(o) && !o.absorber);
+    const empty = !!(sim && sim.empty); // empty room: walls, floor and ceiling only
+    const desks = empty ? [] : P.objects.filter((o) => o.type === 'desk' && vis(o) && !o.absorber);
     for (const o of desks) planes.push({ kind: 'desk', o, name: o.name + ' top', z: o.z + o.h, poly: M.footprint(o) });
     for (const pl of planes) pl.alpha = SIM.materialOf(sim, pl).a;
     const occluders = planes.filter((pl) => pl.kind === 'desk').map((pl) => ({ plane: pl, poly: pl.poly, z0: pl.o.z, z1: pl.z }));
-    const absorbers = P.objects
+    const absorbers = empty ? [] : P.objects
       .filter((o) => o.absorber && vis(o) && M.isSolid(o) && o.type !== 'speaker' && o.type !== 'listener')
       .map((o) => {
         const alpha = SIM.absorberAlpha(o);
         return { o, poly: M.footprint(o), z0: o.z, z1: o.z + o.h, alpha, tdb: alpha.map((a) => 5 * Math.log10(Math.max(1e-6, 1 - a))) };
       });
-    return { P, room, V, H, n, N, planes, occluders, absorbers };
+    return { P, room, V, H, n, N, planes, occluders, absorbers, empty };
   };
 
   const front = (p, pl, H) => {
@@ -186,6 +187,8 @@
       const S = M.source(s);
       const dir = SIM.directivity(s);
       const direct = G.dist3(S, L);
+      const dVec = { x: L.x - S.x, y: L.y - S.y, z: L.z - S.z };
+      const dirDirect = SIM.BANDS.map((_, b) => SIM.dirDb(dir, s, dVec, b));
       // Reference: unobstructed on-axis direct sound at this distance, per band.
       const ref = SIM.BANDS.map((_, b) => SIM.dirDb(dir, s, { x: L.x - S.x, y: L.y - S.y, z: L.z - S.z }, b) - 20 * Math.log10(direct / 100) - SIM.AIR[b] * direct / 100);
       let frontier = [{ p: S, parent: null, plane: -1, order: 0 }];
@@ -232,10 +235,12 @@
         if (!ok) continue;
         const len = G.dist3(img.p, L);
         const v = { x: pts[1].x - S.x, y: pts[1].y - S.y, z: pts[1].z - S.z };
-        const dbs = [];
+        const dbs = [], dirRel = [];
         let eAll = 0;
         for (let b = 0; b < NB; b++) {
-          let d = SIM.dirDb(dir, s, v, b) - 20 * Math.log10(len / 100) - SIM.AIR[b] * len / 100;
+          const dv = SIM.dirDb(dir, s, v, b);
+          dirRel.push(dv - dirDirect[b]);
+          let d = dv - 20 * Math.log10(len / 100) - SIM.AIR[b] * len / 100;
           for (const pl of pls) d += 10 * Math.log10(Math.max(1e-6, 1 - pl.alpha[b]));
           for (const ab of crossed) d += ab.tdb[b];
           d -= ref[b];
@@ -244,7 +249,7 @@
         }
         out.push({
           spk: s, si, order: img.order, pts, planes: pls, crossed: crossed.map((c) => c.o),
-          len, direct, delay: ((len - direct) / SIM.C) * 1000, offAxis: SIM.offAxis(s, v), db: dbs, dbAll: db(eAll / NB),
+          len, direct, delay: ((len - direct) / SIM.C) * 1000, offAxis: SIM.offAxis(s, v), db: dbs, dirRel, dbAll: db(eAll / NB),
         });
       }
     });
@@ -256,6 +261,26 @@
     const r = Math.hypot(v.x, v.y, v.z) || 1;
     return (Math.acos(Math.max(-1, Math.min(1, (v.x * F.x + v.y * F.y) / r))) * 180) / Math.PI;
   };
+
+  // Machine-readable result, e.g. for tools/pra_check.py.
+  SIM.exportPaths = (P, sim, sc, res, L) => ({
+    format: 'roomplanner.sim-paths.v1',
+    note: 'Levels in dB re the direct sound of the same speaker. dir_rel_db is the speaker directivity part of db (leaving direction vs. direction to the ear); db - dir_rel_db is the purely geometric level.',
+    project: P,
+    settings: { order: sim.order, tmax: sim.tmax, empty: !!sim.empty, mats: sim.mats, listener: L.id },
+    bands: SIM.BANDS,
+    air_db_per_m: SIM.AIR,
+    materials: Object.fromEntries(Object.entries(SIM.MATERIALS).map(([k, m]) => [k, m.a])),
+    surfaces: sc.planes.map((p) => ({ kind: p.kind, wall: p.kind === 'wall' ? p.i : null, name: p.name, alpha: p.alpha })),
+    paths: res.paths.map((p) => ({
+      speaker: p.spk.name, speaker_id: p.spk.id, order: p.order,
+      route: p.planes.map((q) => q.name), surfaces: p.planes.map((q) => (q.kind === 'wall' ? 'wall' + q.i : q.kind)),
+      points_cm: p.pts.map((q) => [+q.x.toFixed(2), +q.y.toFixed(2), +q.z.toFixed(2)]),
+      delay_ms: +p.delay.toFixed(4), length_cm: +p.len.toFixed(3), direct_cm: +p.direct.toFixed(3),
+      db: p.db.map((x) => +x.toFixed(3)), dir_rel_db: p.dirRel.map((x) => +x.toFixed(3)),
+      through_absorbers: p.crossed.map((o) => o.name),
+    })),
+  });
 
   // ------------------------------------------------------------------ surface maps
   // Direct incident level from the chosen speakers on every surface, band b (or -1 = all bands).

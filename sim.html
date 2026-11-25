@@ -16,6 +16,8 @@
   <label class="ctl">Order <select id="ordsel" title="Highest reflection order (number of bounces)">
     <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select></label>
   <label class="ctl">Time <select id="tsel"><option value="20">20 ms</option><option value="40">40 ms</option><option value="60">60 ms</option><option value="100">100 ms</option><option value="200">200 ms</option></select></label>
+  <label class="ctl" title="Leave out desks and absorbers: walls, floor and ceiling only (for comparing with other tools)"><input type="checkbox" id="emptychk">Empty room</label>
+  <button class="act" id="exportbtn" title="Download all paths as JSON (for tools/pra_check.py)">Export paths</button>
   <label class="ctl">Range <select id="rsel"><option value="30">30 dB</option><option value="40">40 dB</option><option value="50">50 dB</option><option value="60">60 dB</option></select></label>
 </header>
 <div class="tabs simtabs">

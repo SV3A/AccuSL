@@ -99,6 +99,7 @@
     $('#ordsel').value = String(ST.sim.order);
     $('#tsel').value = String(ST.sim.tmax);
     $('#rsel').value = String(ST.sim.range);
+    $('#emptychk').checked = !!ST.sim.empty;
   }
   function syncControls() {
     document.querySelectorAll('#bands button').forEach((b) => b.classList.toggle('on', +b.dataset.band === bandIdx()));
@@ -121,6 +122,18 @@
   $('#lissel').addEventListener('change', (e) => { ST.sim.lis = e.target.value; saveSim(); compute(); });
   $('#ordsel').addEventListener('change', (e) => { ST.sim.order = +e.target.value; saveSim(); compute(); });
   $('#tsel').addEventListener('change', (e) => { ST.sim.tmax = +e.target.value; saveSim(); compute(); });
+  $('#emptychk').addEventListener('change', (e) => { ST.sim.empty = e.target.checked; saveSim(); compute(); });
+  $('#exportbtn').addEventListener('click', () => {
+    const L0 = ST.project && listener();
+    if (!ST.res || !L0) return;
+    const data = SIM.exportPaths(ST.project, ST.sim, ST.sc, ST.res, L0);
+    const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = (ST.project.name || 'room').replace(/[^\w-]+/g, '-').toLowerCase() + '-sim-paths' + (ST.sim.empty ? '-empty' : '') + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
   $('#rsel').addEventListener('change', (e) => { ST.sim.range = +e.target.value; saveSim(); renderAll(); });
   document.querySelector('.simtabs').addEventListener('click', (e) => {
     const b = e.target.closest('[data-stab]');
