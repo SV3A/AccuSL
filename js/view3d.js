@@ -1,0 +1,424 @@
+// 3D view of the room (three.js). Follows the planner live, like the simulation window.
+// World axes: plan x -> X, height z -> Y (up), plan y -> -Z. Units: metres (project is in cm).
+// A classic script (not a module), so the page also works when opened from file://, where browsers refuse
+// to load local files as modules. three.js itself is fetched from the CDN with dynamic import(), which is
+// allowed there; the import map in view3d.html resolves 'three'.
+(async function () {
+'use strict';
+let THREE, OrbitControls, CSS2DRenderer, CSS2DObject;
+try {
+  THREE = await import('three');
+  ({ OrbitControls } = await import('three/addons/controls/OrbitControls.js'));
+  ({ CSS2DRenderer, CSS2DObject } = await import('three/addons/renderers/CSS2DRenderer.js'));
+} catch (e) {
+  const m = document.getElementById('msg3d');
+  m.hidden = false;
+  m.textContent = 'Could not load three.js from cdn.jsdelivr.net (' + (e && e.message ? e.message : e) + '). The 3D view needs an internet connection the first time; the browser caches it afterwards.';
+  return;
+}
+
+const RA = window.RA, G = RA.geom, M = RA.model, A = RA.analysis;
+const $ = (s) => document.querySelector(s);
+const LS_KEY = 'roomplanner.project.v1';
+const V3_KEY = 'roomplanner.view3d.v1';
+const K = 0.01;
+const W3 = (x, y, z) => new THREE.Vector3(x * K, z * K, -y * K);
+const wdir = (v) => new THREE.Vector3(v.x, 0, -v.y).normalize(); // plan direction -> world
+const SPK = ['#d0661c', '#2f6db5', '#8e44ad', '#16a085', '#c0392b', '#6d6d6d'];
+const COL = {
+  wall: '#efece6', floor: '#e3dccf', ceiling: '#f4f3f0', edge: '#3b3b3b',
+  speaker: '#3f3e3a', listener: '#6a61c9', desk: '#b99b74', panel: '#5aa48b', trap: '#c97556',
+  cloud: '#9c95d6', rug: '#b9abd5', box: '#c4c4c4',
+};
+const OPTS = [
+  ['names', 'Names', true], ['cutaway', 'Hide walls in front', true], ['ceiling', 'Ceiling', false], ['grid', 'Grid', false],
+  ['axes', 'Speaker axes', true], ['triangle', 'Listening triangle', true], ['refl', 'First reflections', false],
+];
+
+// ------------------------------------------------------------------ settings
+const ST = { project: null, json: '', view: 'persp', opt: {}, walls: [], ceiling: null, heads: [], first: true };
+for (const [k, , d] of OPTS) ST.opt[k] = d;
+try { const s = JSON.parse(localStorage.getItem(V3_KEY)); if (s) { Object.assign(ST.opt, s.opt || {}); ST.view = s.view || ST.view; } } catch (e) { /* none */ }
+const saveOpts = () => { try { localStorage.setItem(V3_KEY, JSON.stringify({ opt: ST.opt, view: ST.view })); } catch (e) { /* storage unavailable */ } };
+
+// ------------------------------------------------------------------ renderer
+const host = $('#gl');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+} catch (e) {
+  showMsg('This browser could not start WebGL, which the 3D view needs.');
+  throw e;
+}
+renderer.setPixelRatio(window.devicePixelRatio || 1);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+host.appendChild(renderer.domElement);
+const labels = new CSS2DRenderer();
+labels.domElement.style.position = 'absolute';
+labels.domElement.style.inset = '0';
+labels.domElement.style.pointerEvents = 'none';
+host.appendChild(labels.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#ffffff');
+const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 200);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.12;
+controls.screenSpacePanning = true;
+scene.add(new THREE.HemisphereLight(0xffffff, 0xd9d3c7, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.3);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.bias = -0.0005;
+scene.add(sun, sun.target);
+const root = new THREE.Group();
+scene.add(root);
+
+function showMsg(t) { const m = $('#msg3d'); m.textContent = t; m.hidden = !t; }
+
+// ------------------------------------------------------------------ helpers
+const mat = (color, extra) => new THREE.MeshStandardMaterial(Object.assign({ color, roughness: 0.85, metalness: 0 }, extra || {}));
+const lineMat = (color, opts) => (opts && opts.dashed
+  ? new THREE.LineDashedMaterial({ color, dashSize: opts.dash || 0.04, gapSize: opts.gap || 0.03, transparent: true, opacity: opts.opacity ?? 1 })
+  : new THREE.LineBasicMaterial({ color, transparent: true, opacity: (opts && opts.opacity) ?? 1 }));
+function line(pts, color, opts) {
+  const g = new THREE.BufferGeometry().setFromPoints(pts);
+  const l = new THREE.Line(g, lineMat(color, opts));
+  if (opts && opts.dashed) l.computeLineDistances();
+  return l;
+}
+// Vertical prism from a plan polygon (cm), bottom z0 to top z1 (cm).
+function prism(poly, z0, z1) {
+  const sh = new THREE.Shape(poly.map((p) => new THREE.Vector2(p.x * K, p.y * K)));
+  const g = new THREE.ExtrudeGeometry(sh, { depth: Math.max(0.1, z1 - z0) * K, bevelEnabled: false });
+  g.rotateX(-Math.PI / 2); // (x, y, depth) -> (x, depth, -y)
+  g.translate(0, z0 * K, 0);
+  return g;
+}
+function solid(poly, z0, z1, color, o) {
+  const g = prism(poly, z0, z1);
+  const m = new THREE.Mesh(g, mat(color, o && o.material));
+  m.castShadow = !(o && o.noShadow);
+  m.receiveShadow = true;
+  const grp = new THREE.Group();
+  grp.add(m);
+  const e = new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), lineMat(o && o.edge || '#2d2d2d', { opacity: o && o.edgeOpacity || 0.55 }));
+  grp.add(e);
+  return grp;
+}
+function label(text, pos, cls) {
+  const d = document.createElement('div');
+  d.className = 'lbl3d' + (cls ? ' ' + cls : '');
+  d.textContent = text;
+  const o = new CSS2DObject(d);
+  o.position.copy(pos);
+  o.center.set(0.5, 1);
+  o.userData.label = true;
+  return o;
+}
+function disposeRoot() {
+  const labelsToRemove = [];
+  root.traverse((o) => {
+    if (o.userData.label) labelsToRemove.push(o);
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose());
+  });
+  for (const l of labelsToRemove) l.removeFromParent(); // removes its DOM element too
+  root.clear();
+  ST.walls = [];
+  ST.ceiling = null;
+  ST.heads = [];
+}
+
+// ------------------------------------------------------------------ scene from project
+function build() {
+  disposeRoot();
+  const P = ST.project;
+  if (!P) return;
+  const V = P.room.vertices, H = P.room.height;
+  if (V.length < 3) { showMsg('The room has no floor plan yet.'); return; }
+  showMsg('');
+  const N = G.inwardNormals(V);
+  const opt = ST.opt;
+
+  // Floor, ceiling, walls
+  const floorShape = new THREE.Shape(V.map((p) => new THREE.Vector2(p.x * K, p.y * K)));
+  const fg = new THREE.ShapeGeometry(floorShape);
+  fg.rotateX(-Math.PI / 2);
+  const floor = new THREE.Mesh(fg, mat(COL.floor, { side: THREE.DoubleSide }));
+  floor.receiveShadow = true;
+  root.add(floor);
+  const cg = fg.clone();
+  cg.translate(0, H * K, 0);
+  const ceil = new THREE.Mesh(cg, mat(COL.ceiling, { side: THREE.DoubleSide, transparent: true, opacity: 0.55, depthWrite: false }));
+  ceil.visible = opt.ceiling;
+  root.add(ceil);
+  ST.ceiling = ceil;
+  for (let i = 0; i < V.length; i++) {
+    const a = V[i], b = V[(i + 1) % V.length];
+    const g = new THREE.BufferGeometry().setFromPoints([W3(a.x, a.y, 0), W3(b.x, b.y, 0), W3(b.x, b.y, H), W3(a.x, a.y, 0), W3(b.x, b.y, H), W3(a.x, a.y, H)]);
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, mat(COL.wall, { side: THREE.DoubleSide }));
+    m.receiveShadow = true;
+    root.add(m);
+    const mid = G.mid(a, b);
+    ST.walls.push({ mesh: m, mid: W3(mid.x, mid.y, H / 2), out: wdir({ x: -N[i].x, y: -N[i].y }) });
+    if (opt.names) root.add(label(M.wallName(P.room, i), W3(mid.x, mid.y, 4), 'dim'));
+  }
+  // Room outline: floor and ceiling edges and the vertical corners
+  const edges = [];
+  for (let i = 0; i < V.length; i++) {
+    const a = V[i], b = V[(i + 1) % V.length];
+    edges.push(W3(a.x, a.y, 0), W3(b.x, b.y, 0), W3(a.x, a.y, H), W3(b.x, b.y, H), W3(a.x, a.y, 0), W3(a.x, a.y, H));
+  }
+  root.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(edges), lineMat(COL.edge, { opacity: 0.8 })));
+
+  const bb = G.bbox(V);
+  if (opt.grid) {
+    const step = 50, size = Math.ceil((Math.max(bb.w, bb.h) + 200) / step) * step;
+    const grid = new THREE.GridHelper(size * K, size / step, 0xbdbdbd, 0xdedede);
+    grid.position.set((bb.x0 + bb.x1) / 2 * K, 0.002, -(bb.y0 + bb.y1) / 2 * K);
+    root.add(grid);
+  }
+
+  // Objects
+  const objs = P.objects.filter((o) => M.isSolid(o) && o.visible !== false);
+  const speakers = objs.filter((o) => o.type === 'speaker');
+  for (const o of objs) {
+    if (o.type === 'listener') { addListener(o, opt); continue; }
+    if (o.type === 'desk') { addDesk(o, opt); continue; }
+    if (o.type === 'speaker') { addSpeaker(o, speakers.indexOf(o), opt); continue; }
+    const fp = M.footprint(o);
+    let color = COL[o.type] || COL.box, extra = {}, z0 = o.z, z1 = o.z + o.h;
+    if (o.type === 'shape') {
+      const c = M.COLORS[o.color] || M.COLORS.gray;
+      color = c[1];
+      extra = { material: { transparent: true, opacity: 0.85 }, edge: c[1] };
+      if (o.color === 'blue') extra = { material: { transparent: true, opacity: 0.35, color: '#8fb6e0' }, edge: '#4a78a8', noShadow: true };
+      if (o.shape === 'door') { z1 = z0 + 1; extra = { material: { transparent: true, opacity: 0.35 }, noShadow: true }; }
+    }
+    if (o.type === 'cloud') extra = { material: { transparent: true, opacity: 0.75 } };
+    if (o.type === 'rug') { z1 = Math.max(z1, z0 + 0.5); extra = { noShadow: true }; }
+    const s = solid(fp, z0, z1, color, extra);
+    root.add(s);
+    if (opt.names) {
+      const fb = G.bbox(fp);
+      root.add(label(o.name, W3((fb.x0 + fb.x1) / 2, (fb.y0 + fb.y1) / 2, z1 + 4)));
+    }
+  }
+
+  // Overlays
+  const lis = objs.filter((o) => o.type === 'listener');
+  const pair = P.settings.pair || {};
+  const L = lis.find((l) => l.id === pair.l) || lis[0];
+  if (opt.axes) {
+    for (const s of speakers) {
+      const S = M.source(s), F = G.dir(s.yaw);
+      root.add(line([W3(S.x, S.y, S.z), W3(S.x + F.x * 300, S.y + F.y * 300, S.z)], SPK[speakers.indexOf(s) % SPK.length], { dashed: true, dash: 0.03, gap: 0.03, opacity: 0.8 }));
+    }
+  }
+  if (opt.triangle && L && speakers.length >= 2) {
+    const sa = speakers.find((s) => s.id === pair.a) || speakers[0];
+    const sb = speakers.find((s) => s.id === pair.b && s !== sa) || speakers.find((s) => s !== sa);
+    const p1 = M.source(sa), p2 = M.source(sb);
+    root.add(line([W3(p1.x, p1.y, p1.z), W3(p2.x, p2.y, p2.z), W3(L.x, L.y, L.z), W3(p1.x, p1.y, p1.z)], '#52514e', { opacity: 0.9 }));
+  }
+  if (opt.refl) {
+    const an = A.compute(P);
+    for (const r of an.refl) {
+      const col = SPK[r.si % SPK.length];
+      const weak = r.covered || !r.inCone;
+      root.add(line([W3(r.S.x, r.S.y, r.S.z), W3(r.P.x, r.P.y, r.P.z), W3(r.L.x, r.L.y, r.L.z)], col, weak ? { dashed: true, opacity: 0.55 } : { opacity: 0.95 }));
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 8), new THREE.MeshBasicMaterial({ color: r.covered ? '#2e7d32' : col }));
+      dot.position.copy(W3(r.P.x, r.P.y, r.P.z));
+      root.add(dot);
+    }
+  }
+
+  // Light and shadows sized to the room
+  const c = W3((bb.x0 + bb.x1) / 2, (bb.y0 + bb.y1) / 2, 0);
+  const span = Math.max(bb.w, bb.h) * K;
+  sun.position.set(c.x - span * 0.6, H * K * 3, c.z + span * 0.9);
+  sun.target.position.copy(c);
+  const sc = sun.shadow.camera;
+  sc.left = sc.bottom = -span; sc.right = sc.top = span; sc.near = 0.1; sc.far = H * K * 6 + span * 3;
+  sc.updateProjectionMatrix();
+
+  if (ST.first) { ST.first = false; setView(ST.view); }
+}
+
+// A desk is a table: a 4 cm top on four legs (the simulation treats it the same way).
+function addDesk(o, opt) {
+  const top = o.z + o.h, t = Math.min(4, o.h);
+  root.add(solid(M.footprint(o), top - t, top, COL.desk));
+  const leg = 5, inset = 4;
+  if (o.h - t > 1 && o.w > 2 * (leg + inset) && o.d > 2 * (leg + inset)) {
+    for (const [su, sv] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const c = M.local(o, su * (o.w / 2 - inset - leg / 2), sv * (o.d / 2 - inset - leg / 2));
+      const F = G.dir(o.yaw), U = { x: F.y, y: -F.x };
+      const sq = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => ({ x: c.x + U.x * a * leg / 2 + F.x * b * leg / 2, y: c.y + U.y * a * leg / 2 + F.y * b * leg / 2 }));
+      root.add(solid(sq, o.z, top - t, '#8a6d4b', { edgeOpacity: 0.3 }));
+    }
+  }
+  if (opt.names) root.add(label(o.name, W3(o.x, o.y, top + 4)));
+}
+
+function addSpeaker(o, i, opt) {
+  const fp = M.footprint(o);
+  root.add(solid(fp, o.z, o.z + o.h, COL.speaker, { edge: '#111', edgeOpacity: 0.8 }));
+  const F = G.dir(o.yaw);
+  const n = wdir(F);
+  const front = M.local(o, 0, o.d / 2 + 0.15);
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+  const disc = (r, z, color) => {
+    const m = new THREE.Mesh(new THREE.CircleGeometry(r * K, 32), new THREE.MeshStandardMaterial({ color, roughness: 0.5 }));
+    m.quaternion.copy(q);
+    m.position.copy(W3(front.x, front.y, z));
+    root.add(m);
+  };
+  // Tweeter at the acoustic centre, woofer below it when there is room.
+  const rT = Math.min(o.w * 0.16, 3.2);
+  disc(rT * 1.6, o.z + o.tweeter, '#262626');
+  disc(rT * 0.5, o.z + o.tweeter, '#8a8a8a');
+  const rW = Math.min(o.w * 0.38, (o.tweeter - rT * 1.6 - 2) / 2);
+  if (rW > 2) { disc(rW, o.z + 1 + rW, '#202020'); disc(rW * 0.35, o.z + 1 + rW, '#4a4a4a'); }
+  const S = M.source(o);
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.012, 12, 8), new THREE.MeshBasicMaterial({ color: SPK[i % SPK.length] }));
+  dot.position.copy(W3(S.x, S.y, S.z)).addScaledVector(n, 0.004);
+  root.add(dot);
+  if (opt.names) root.add(label(o.name, W3(o.x, o.y, o.z + o.h + 4)));
+}
+
+function addListener(o, opt) {
+  const ear = W3(o.x, o.y, o.z);
+  const r = (o.r || 9) * K;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(r, 32, 20), mat(COL.listener, { roughness: 0.6 }));
+  head.position.copy(ear);
+  head.castShadow = true;
+  root.add(head);
+  ST.heads.push({ ear, r, parts: [head] });
+  const n = wdir(G.dir(o.yaw));
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(r * 0.35, r * 0.8, 16), mat('#4b43a3'));
+  nose.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
+  nose.position.copy(ear).addScaledVector(n, r * 1.15);
+  root.add(nose);
+  ST.heads[ST.heads.length - 1].parts.push(nose);
+  // Faint stem to the floor for depth
+  root.add(line([W3(o.x, o.y, 0), W3(o.x, o.y, o.z - (o.r || 9))], COL.listener, { dashed: true, opacity: 0.5 }));
+  if (opt.names) root.add(label(o.name, W3(o.x, o.y, o.z + (o.r || 9) + 5)));
+}
+
+// ------------------------------------------------------------------ camera views
+function frame() {
+  const P = ST.project;
+  const V = P.room.vertices, H = P.room.height;
+  const bb = G.bbox(V);
+  const lis = P.objects.filter((o) => o.type === 'listener' && o.visible !== false);
+  const L = lis.find((l) => l.id === (P.settings.pair || {}).l) || lis[0];
+  return { bb, H, L, c: { x: (bb.x0 + bb.x1) / 2, y: (bb.y0 + bb.y1) / 2 }, span: Math.max(bb.w, bb.h, H), F: L ? G.dir(L.yaw) : { x: 1, y: 0 } };
+}
+function setView(v) {
+  if (!ST.project || ST.project.room.vertices.length < 3) return;
+  ST.view = v;
+  document.querySelectorAll('#views button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+  const { bb, H, L, c, span, F } = frame();
+  const fov = v === 'ear' ? 70 : 45;
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
+  const dist = (span * 1.15) / (2 * Math.tan((fov * Math.PI) / 360));
+  const tgt = W3(c.x, c.y, H * 0.35);
+  if (v === 'top') {
+    const t = W3(c.x, c.y, 0);
+    controls.target.copy(t);
+    camera.position.set(t.x, (Math.max(bb.w, bb.h) * 1.25) / (2 * Math.tan((fov * Math.PI) / 360)) * K + H * K, t.z + 0.0001);
+  } else if (v === 'front' || v === 'side') {
+    const d = v === 'front' ? { x: -F.x, y: -F.y } : { x: F.y, y: -F.x }; // behind the listener, or to their right
+    const eyeZ = L ? L.z : H / 2;
+    const t = W3(c.x, c.y, eyeZ);
+    controls.target.copy(t);
+    camera.position.copy(t).add(wdir(d).multiplyScalar(dist * K));
+  } else if (v === 'ear' && L) {
+    const ear = W3(L.x, L.y, L.z);
+    const n = wdir(F);
+    camera.position.copy(ear).addScaledVector(n, -0.02);
+    controls.target.copy(ear).addScaledVector(n, 1.0);
+  } else {
+    // Overview: from behind and to the left of the listener's facing direction, above the room.
+    const back = G.rot({ x: -F.x, y: -F.y }, -35);
+    controls.target.copy(tgt);
+    camera.position.copy(tgt).add(wdir(back).multiplyScalar(dist * K * 0.85)).add(new THREE.Vector3(0, dist * K * 0.65, 0));
+  }
+  controls.update();
+  saveOpts();
+}
+
+// ------------------------------------------------------------------ UI
+$('#toggles').innerHTML = OPTS.map(([k, l]) => `<label><input type="checkbox" data-opt="${k}"${ST.opt[k] ? ' checked' : ''}>${l}</label>`).join('');
+$('#toggles').addEventListener('change', (e) => {
+  const k = e.target.dataset.opt;
+  if (!k) return;
+  ST.opt[k] = e.target.checked;
+  saveOpts();
+  build();
+});
+$('#views').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-view]');
+  if (b) setView(b.dataset.view);
+});
+
+function resize() {
+  const r = $('#stage3d').getBoundingClientRect();
+  const w = Math.max(50, r.width), h = Math.max(50, r.height);
+  renderer.setSize(w, h);
+  labels.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe($('#stage3d'));
+resize();
+
+const tmp = new THREE.Vector3();
+function render() {
+  controls.update();
+  // Cut-away: hide walls between the camera and the room; hide the ceiling when looking from above.
+  const H = ST.project ? ST.project.room.height * K : 0;
+  for (const w of ST.walls) w.mesh.visible = !(ST.opt.cutaway && tmp.copy(camera.position).sub(w.mid).dot(w.out) > 0);
+  if (ST.ceiling) ST.ceiling.visible = ST.opt.ceiling && !(ST.opt.cutaway && camera.position.y > H);
+  // Hide a listener's head when the camera is inside or right at it (listener view).
+  for (const h of ST.heads) { const show = camera.position.distanceTo(h.ear) > h.r * 3; for (const m of h.parts) m.visible = show; }
+  renderer.render(scene, camera);
+  labels.render(scene, camera);
+}
+function tick() {
+  render();
+  requestAnimationFrame(tick);
+}
+
+// ------------------------------------------------------------------ project input (same protocol as sim.html)
+function setJSON(json, src) {
+  if (!json) return;
+  $('#srcinfo').textContent = '· ' + src;
+  if (json === ST.json) return;
+  let p;
+  try { p = M.normalize(JSON.parse(json)); } catch (e) { return; }
+  ST.json = json;
+  ST.project = p;
+  build();
+}
+try { setJSON(localStorage.getItem(LS_KEY), 'autosaved project'); } catch (e) { /* no storage */ }
+const target = location.protocol === 'file:' || location.origin === 'null' ? '*' : location.origin;
+window.addEventListener('message', (e) => {
+  if (!window.opener || e.source !== window.opener) return;
+  if (e.data && e.data.type === 'roomplanner:project') setJSON(e.data.json, 'live from the planner');
+});
+window.addEventListener('storage', (e) => {
+  if (e.key === LS_KEY && e.newValue && !(window.opener && !window.opener.closed)) setJSON(e.newValue, 'autosaved project');
+});
+if (window.opener && !window.opener.closed) { try { window.opener.postMessage({ type: 'roomplanner:hello' }, target); } catch (e) { /* ignore */ } }
+if (!ST.project) showMsg('No project yet. Open this window from the planner (3D).');
+
+RA.view3d = { state: ST, build, setView, camera, renderer, scene, render };
+tick();
+})();

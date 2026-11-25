@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Room 3D View</title>
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/view3d.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<header id="bar3d">
+  <div class="simtitle">3D view <span id="srcinfo"></span></div>
+  <span class="seg" id="views">
+    <button data-view="persp" title="Perspective overview">Overview</button>
+    <button data-view="top" title="From above">Top</button>
+    <button data-view="front" title="Looking at the front wall (where the speakers face from)">Front</button>
+    <button data-view="side" title="From the side">Side</button>
+    <button data-view="ear" title="From the listening position, looking where the listener faces">Listener</button>
+  </span>
+  <span class="toggles" id="toggles"></span>
+</header>
+<main id="stage3d">
+  <div id="gl"></div>
+  <div id="msg3d" class="msg3d" hidden></div>
+  <div id="help3d">Drag to orbit · right-drag or Shift-drag to pan · scroll to zoom</div>
+</main>
+<script src="js/geom.js"></script>
+<script src="js/model.js"></script>
+<script src="js/analysis.js"></script>
+<script src="js/view3d.js"></script>
+</body>
+</html>

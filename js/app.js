@@ -1413,6 +1413,7 @@
     else if (a === 'open') $('#fileinput').click();
     else if (a === 'export') exportSVG();
     else if (a === 'sim') openSim();
+    else if (a === 'view3d') open3d();
     else if (a === 'example') { if (confirm('Replace the current project with the example room? You can undo this.')) setProject(M.defaultProject()); }
     else if (a === 'new') {
       if (confirm('Start a new project with an empty 400 × 300 cm room? You can undo this.')) {
@@ -1421,32 +1422,39 @@
     }
   });
 
-  // ------------------------------------------------------------------ simulation window (sim.html)
-  // The window asks for the project with a 'hello' message; afterwards every change is pushed to it.
-  let simWin = null, simSent = '', simTimer = 0;
+  // ------------------------------------------------------------------ companion windows (sim.html, view3d.html)
+  // A window asks for the project with a 'hello' message; afterwards every change is pushed to it.
+  const peers = new Map(); // window -> last JSON sent
+  const named = {};        // page -> window, to focus an open one instead of reloading it
+  let peerTimer = 0;
   const msgTarget = location.protocol === 'file:' || location.origin === 'null' ? '*' : location.origin;
-  function openSim() {
-    if (simWin && !simWin.closed) { simWin.focus(); postSim(true); return; }
-    simWin = window.open('sim.html', 'roomsim');
+  function openPeer(page, name) {
+    const w = named[page];
+    if (w && !w.closed) { w.focus(); postPeers(true); return; }
+    named[page] = window.open(page, name);
   }
-  function postSim(force) {
-    if (!simWin || simWin.closed) return;
+  const openSim = () => openPeer('sim.html', 'roomsim');
+  const open3d = () => openPeer('view3d.html', 'room3d');
+  function postPeers(force) {
     const json = JSON.stringify(P());
-    if (!force && json === simSent) return;
-    simSent = json;
-    try { simWin.postMessage({ type: 'roomplanner:project', json }, msgTarget); } catch (e) { /* window gone */ }
+    for (const [w, sent] of peers) {
+      if (w.closed) { peers.delete(w); continue; }
+      if (!force && sent === json) continue;
+      peers.set(w, json);
+      try { w.postMessage({ type: 'roomplanner:project', json }, msgTarget); } catch (e) { peers.delete(w); }
+    }
   }
   function queueSim() {
-    if (!simWin || simWin.closed || simTimer) return;
-    simTimer = setTimeout(() => { simTimer = 0; postSim(false); }, 120);
+    if (!peers.size || peerTimer) return;
+    peerTimer = setTimeout(() => { peerTimer = 0; postPeers(false); }, 120);
   }
   window.addEventListener('message', (e) => {
     if (!e.data || e.data.type !== 'roomplanner:hello') return;
     let mine = false;
-    try { mine = !!e.source && e.source.opener === window; } catch (err) { mine = false; }
+    try { mine = !!e.source && (e.source.opener === window || e.source.parent === window); } catch (err) { mine = false; } // a window we opened, or a frame we embed
     if (!mine) return;
-    simWin = e.source;
-    postSim(true);
+    peers.set(e.source, '');
+    postPeers(false);
   });
 
   // ------------------------------------------------------------------ render loop
