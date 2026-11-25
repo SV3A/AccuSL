@@ -29,14 +29,6 @@
   };
   SIM.DESK_TOP = 4; // cm, thickness of a desk top as an obstacle
   SIM.DESK = [0.10, 0.07, 0.06, 0.06, 0.06, 0.06, 0.06]; // desk top (wood / laminate)
-  // Porous absorber (mineral wool or foam) directly on a hard surface, by thickness in cm.
-  const POROUS = [
-    [2.5, [0.05, 0.15, 0.45, 0.80, 0.95, 0.95, 0.95]],
-    [5, [0.15, 0.45, 0.85, 0.95, 0.95, 0.95, 0.95]],
-    [10, [0.40, 0.85, 0.95, 0.95, 0.95, 0.95, 0.95]],
-    [15, [0.60, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95]],
-    [20, [0.80, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95]],
-  ];
   // Air absorption at 20 °C, 50 % RH, dB per metre.
   SIM.AIR = [0.0004, 0.0013, 0.0027, 0.0047, 0.0099, 0.0297, 0.105];
 
@@ -53,24 +45,11 @@
   const db = (e) => 10 * Math.log10(Math.max(e, 1e-30));
 
   // ------------------------------------------------------------------ absorbers
-  SIM.porous = (t) => {
-    if (t <= POROUS[0][0]) return POROUS[0][1].map((a) => a * Math.max(0, t) / POROUS[0][0]);
-    for (let i = 1; i < POROUS.length; i++) {
-      if (t <= POROUS[i][0]) {
-        const u = (t - POROUS[i - 1][0]) / (POROUS[i][0] - POROUS[i - 1][0]);
-        return POROUS[i][1].map((a, b) => lerp(POROUS[i - 1][1][b], a, u));
-      }
-    }
-    return POROUS[POROUS.length - 1][1].slice();
-  };
-  // Effective porous thickness of an absorbing object (cm).
-  SIM.thickness = (o) => {
-    if (o.type === 'panel') return o.d;
-    if (o.type === 'cloud') return o.h;
-    if (o.type === 'trap') return o.shape === 'triangle' ? (o.w * o.d) / Math.hypot(o.w, o.d) : Math.min(o.w, o.d);
-    return Math.min(o.w, o.d, o.h);
-  };
-  SIM.absorberAlpha = (o) => (o.type === 'rug' ? SIM.MATERIALS.carpet.a.slice() : SIM.porous(SIM.thickness(o)));
+  // Porous absorbers: js/absorption.js (flow resistivity model, or typical values by thickness).
+  const AB = RA.absorption;
+  SIM.porous = AB.typical;
+  SIM.thickness = AB.thickness;
+  SIM.absorberAlpha = (o) => AB.forObject(o).a;
 
   // ------------------------------------------------------------------ directivity
   const GENERIC_W = [0.1, 0.2, 0.4, 0.7, 1, 1, 1];
@@ -157,8 +136,8 @@
     const absorbers = empty ? [] : P.objects
       .filter((o) => o.absorber && vis(o) && M.isSolid(o) && o.type !== 'speaker' && o.type !== 'listener')
       .map((o) => {
-        const alpha = SIM.absorberAlpha(o);
-        return { o, poly: M.footprint(o), z0: o.z, z1: o.z + o.h, alpha, tdb: alpha.map((a) => 5 * Math.log10(Math.max(1e-6, 1 - a))) };
+        const info = AB.forObject(o), alpha = info.a;
+        return { o, info, poly: M.footprint(o), z0: o.z, z1: o.z + o.h, alpha, tdb: alpha.map((a) => 5 * Math.log10(Math.max(1e-6, 1 - a))) };
       });
     const sc = { P, room, V, H, n, N, planes, occluders, absorbers, empty, openings, diffraction: !!(sim && sim.diffraction), edges: [] };
     if (sc.diffraction) sc.edges = SIM.edges(sc);
@@ -531,7 +510,7 @@
       const top = Math.abs(G.area(fp)) / 1e4;
       if (ab.z0 <= near) floorArea = Math.max(0, floorArea - top); else exposed += top;
       if (ab.z1 >= H - near) ceilArea = Math.max(0, ceilArea - top); else exposed += top;
-      abs.push({ o, area: exposed, alpha: ab.alpha, thickness: o.type === 'rug' ? null : SIM.thickness(o) });
+      abs.push({ o, area: exposed, alpha: ab.alpha, info: ab.info, thickness: o.type === 'rug' ? null : SIM.thickness(o) });
     }
     const surfaces = [];
     // Openings: the wall loses the opening's area; the glass / door leaf and the reveals are added below.

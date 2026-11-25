@@ -507,7 +507,7 @@
       const sel = pl.kind === 'wall' ? `data-mat="wall" data-i="${pl.i}"` : `data-mat="${pl.kind}"`;
       return `<tr><td>${esc(s.name)}</td><td class="n">${fmt(s.area, 1)}</td><td><select ${sel}>${opt(key)}</select></td>${aRow(s.alpha)}</tr>`;
     }).join('');
-    const absRows = st.absorbers.map((a) => `<tr><td>${esc(a.o.name)}</td><td class="n">${fmt(a.area, 2)}</td><td>${a.thickness === null ? 'carpet / rug' : `porous, ${fmt(a.thickness, 1)} cm`}</td>${aRow(a.alpha)}</tr>`).join('');
+    const absRows = st.absorbers.map((a) => `<tr><td>${esc(a.o.name)}</td><td class="n">${fmt(a.area, 2)}</td><td>${esc(RA.absorption.describe(a.info))}</td>${aRow(a.alpha)}</tr>`).join('');
     const tol = (f, t) => (f >= 200 && f <= 4000 ? (Math.abs(t - st.tm) <= 0.05 ? 'ok' : 'bad') : '');
     const rtRow = (name, key) => `<tr><td>${name}</td><td></td><td></td>${st.bands.map((b) => `<td class="n ${tol(b.f, b[key])}">${fmt(b[key], 2)}</td>`).join('')}</tr>`;
     $('#roomstats').innerHTML = `
@@ -518,7 +518,7 @@
         <p class="note">Areas exclude the parts covered by absorbers. Desk tops are treated as reflecting wood. Materials are stored with this window, not in the project file.</p></div>
       <div class="sec"><h3>Absorbers (objects marked Absorbs)</h3>
         <table class="ptab"><thead><tr><th>Object</th><th class="n">Exposed m²</th><th>Model</th>${bandHead}</tr></thead><tbody>${absRows || '<tr><td colspan="10" class="empty">None.</td></tr>'}</tbody></table>
-        <p class="note">Absorption coefficients for porous absorbers (mineral wool or foam) mounted on a hard surface, by thickness; panels use their depth, clouds their height, corner traps their depth across the corner. A sound path passing through an absorber loses √(1−α) of its energy per pass, so a reflection off the wall behind a panel loses (1−α).</p></div>
+        <p class="note">Absorbers with a flow resistivity are computed from it (Miki model, layer on a hard surface, random incidence); the others use typical values for mineral wool or foam by thickness. Panels use their depth as thickness, clouds and rugs their height, corner traps their depth across the corner. A sound path passing through an absorber loses √(1−α) of its energy per pass, so a reflection off the wall behind a panel loses (1−α).</p></div>
       <div class="sec"><h3>Reverberation estimate</h3>
         <table class="ptab"><thead><tr><th></th><th></th><th></th>${bandHead}</tr></thead><tbody>
           <tr><td>Absorption A (m²)</td><td></td><td></td>${st.bands.map((b) => `<td class="n">${fmt(b.A, 2)}</td>`).join('')}</tr>

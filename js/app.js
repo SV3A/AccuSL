@@ -1016,6 +1016,7 @@
       const opts = f.kind.slice(7).split(',').map((v) => `<option value="${v}">${v}</option>`).join('');
       return `<tr><td class="l">${f.l}</td><td class="in"><select data-k="${f.k}">${opts}</select></td><td class="u"></td></tr>`;
     }
+    if (f.k === 'sigma') return `<tr><td class="l">${f.l}</td><td class="in">${numIn(f.k, 'placeholder="typical"')}</td><td class="u" style="white-space:nowrap">${f.u}</td></tr>`;
     return `<tr><td class="l">${f.l}</td><td class="in">${numIn(f.k)}</td><td class="u">${f.u}</td></tr>`;
   }
 
@@ -1051,7 +1052,7 @@
       } else {
         const fields = (M.FIELDS[o.type] || []).filter((f) => (o.type === 'opening'
           ? (['open', 'swing', 'flip'].includes(f.k) ? o.kind === 'door' : f.k === 'recess' ? o.kind !== 'door' : f.k === 'd' ? o.kind !== 'door' && o.recess !== false : true)
-          : f.k !== 'flip' || o.shape === 'door'));
+          : (f.k !== 'flip' || o.shape === 'door') && (f.k !== 'sigma' || o.absorber)));
         const nSpk = P().objects.filter((x) => x.type === 'speaker').length;
         const preset = o.type === 'shape'
           ? `<table class="kv"><tr><td class="l">Preset</td><td class="in" style="width:160px"><select data-preset><option value="">Choose…</option>${M.PRESETS.map((q, i) => `<option value="${i}">${R.esc(q[0])}</option>`).join('')}</select></td></tr></table>`
@@ -1158,6 +1159,12 @@
       o[k[0]][k[2]] = val;
       return;
     }
+    if (k === 'sigma') {
+      const [lo, hi] = RA.absorption.SIGMA_RANGE;
+      if (val === null) delete o.sigma; else o.sigma = Math.max(lo, Math.min(hi, val));
+      return;
+    }
+    if (k === 'absorber') { o.absorber = !!val; S.rebuild = true; return; } // show or hide the flow resistivity field
     if (k === 'yaw') { o.yaw = G.normDeg(val); if (o.type === 'speaker') o.aim = false; return; }
     if (o.type === 'shape') {
       if (k === 'shape') {
@@ -1206,7 +1213,15 @@
       } else if (o.type === 'listener') {
         der.innerHTML = '';
       } else {
-        der.innerHTML = `Covers height ${fmt(o.z)} to ${fmt(o.z + o.h)} cm`;
+        let h = `Covers height ${fmt(o.z)} to ${fmt(o.z + o.h)} cm`;
+        if (o.absorber && o.type !== 'opening') {
+          // Absorption per octave band, as the simulation uses it.
+          const AB = RA.absorption, r = AB.forObject(o);
+          h += `<table class="vt" style="margin-top:6px"><tr><th>Hz</th>${AB.BANDS.map((f) => `<th style="text-align:right">${f >= 1000 ? f / 1000 + 'k' : f}</th>`).join('')}</tr>
+            <tr><td>α</td>${r.a.map((x) => `<td style="text-align:right">${x.toFixed(2)}</td>`).join('')}</tr></table>
+            <span>${AB.describe(r)}${r.model === 'flow' ? ', random incidence' : ''}</span>`;
+        }
+        der.innerHTML = h;
       }
     }
     if (o && (o.type === 'dim' || o.type === 'angle')) {
@@ -1256,6 +1271,7 @@
     if (t.type === 'checkbox') val = t.checked;
     else if (t.tagName === 'SELECT') val = t.value;
     else if (k === 'name' || k === 'pname' || /^wn\d+$/.test(k)) val = t.value;
+    else if (k === 'sigma' && !t.value.trim()) val = null; // empty: back to typical values
     else {
       val = evalExpr(t.value);
       if (val === null) { t.classList.add('err'); return; }
