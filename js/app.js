@@ -131,7 +131,7 @@
     for (const o of p.objects) {
       if (o.type === 'opening' && !M.openingInfo(p.room, o)) {
         // The wall moved: put the opening back into the nearest wall, at the same place along it.
-        const r = openingSnap(o, M.local(o, 0, o.d / 2));
+        const r = openingSnap(o, M.local(o, 0, M.openingDepth(o) / 2));
         if (r) Object.assign(o, r);
       }
       if (o.type === 'speaker' && o.aim && target) M.aimAt(o, target);
@@ -960,7 +960,9 @@
       case 'cloud': return `${fmt(o.w)} × ${fmt(o.d)} at ${fmt(o.z)} · ${xy}`;
       case 'opening': {
         const inf = M.openingInfo(p.room, o);
-        return `${o.kind === 'door' ? (o.open ? 'door, open' : 'door') : 'window'} ${fmt(o.w)} × ${fmt(o.h)}${o.z ? ' at ' + fmt(o.z) : ''} · ${fmt(o.d)} deep · ${inf ? M.wallName(p.room, inf.i) : 'not in a wall'}`;
+        const dep = M.openingDepth(o);
+        const extra = o.kind === 'door' ? (o.open ? ' · open' : '') : dep ? ` · ${fmt(dep)} deep` : ' · flush';
+        return `${fmt(o.w)} × ${fmt(o.h)}${o.z ? ' at ' + fmt(o.z) : ''}${extra} · ${inf ? M.wallName(p.room, inf.i) : 'not in a wall'}`;
       }
       default: return `${fmt(o.w)} × ${fmt(o.d)} × ${fmt(o.h)} · ${xy}`;
     }
@@ -1048,7 +1050,7 @@
           <div class="btns"><button data-act="selroom">Edit room</button></div>`;
       } else {
         const fields = (M.FIELDS[o.type] || []).filter((f) => (o.type === 'opening'
-          ? !['open', 'swing', 'flip'].includes(f.k) || o.kind === 'door'
+          ? (['open', 'swing', 'flip'].includes(f.k) ? o.kind === 'door' : f.k === 'recess' ? o.kind !== 'door' : f.k === 'd' ? o.kind !== 'door' && o.recess !== false : true)
           : f.k !== 'flip' || o.shape === 'door'));
         const nSpk = P().objects.filter((x) => x.type === 'speaker').length;
         const preset = o.type === 'shape'
@@ -1074,7 +1076,7 @@
         const hasL = !!listenerFor();
         el.innerHTML = `
           <div class="namerow"><span class="marble" style="background:${marbleColor(o)}"></span><input type="text" data-k="name"></div>
-          <div class="typ">${M.TYPES[o.type].label}</div>
+          <div class="typ">${o.type === 'opening' ? (o.kind === 'door' ? 'Door' : 'Window') : M.TYPES[o.type].label}</div>
           ${preset}
           <table class="kv">${fieldRow({ k: 'locked', l: 'Lock position', kind: 'bool' })}${fields.map(fieldRow).join('')}</table>
           ${extra}
@@ -1118,19 +1120,11 @@
     if (o && o.type === 'opening') {
       const inf = M.openingInfo(p.room, o);
       if (k === 'along') { if (inf) Object.assign(o, M.openingPlacement(p.room, inf.i, val / inf.len, o)); return; }
-      if (k === 'kind' && val !== o.kind) {
-        // Switch to typical sizes for the new kind and rename a default-named one.
-        o.kind = val;
-        Object.assign(o, M.OPENING_DEFAULTS[val]);
-        if (/^(Window|Door)( \d+)?$/.test(o.name)) o.name = M.uniqueName(p, val === 'door' ? 'Door' : 'Window');
+      if (k === 'w' || k === 'd' || k === 'recess') {
+        // Keep the opening where it was on its wall when its width or recess changes.
+        o[k] = k === 'recess' ? !!val : Math.max(k === 'd' ? 0 : 1, val);
         if (inf) Object.assign(o, M.openingPlacement(p.room, inf.i, inf.uc / inf.len, o));
-        S.rebuild = true;
-        return;
-      }
-      if (k === 'w' || k === 'd') {
-        // Keep the opening centred where it was on its wall when its width or depth changes.
-        o[k] = Math.max(1, val);
-        if (inf) Object.assign(o, M.openingPlacement(p.room, inf.i, inf.uc / inf.len, o));
+        if (k === 'recess') S.rebuild = true; // show or hide the depth field
         return;
       }
     }

@@ -125,11 +125,18 @@
       // Erase the wall line across the opening, then draw the reveals.
       const a0 = T(A0), a1 = T(A1);
       g.push(`<line x1="${f(a0.x)}" y1="${f(a0.y)}" x2="${f(a1.x)}" y2="${f(a1.y)}" stroke="${door ? '#f6f1ea' : '#eef4fb'}" stroke-width="3.5"/>`);
-      g.push(`<polyline points="${pts([A0, B0, B1, A1])}" fill="none" stroke="${COL.wall}" stroke-width="1.4"/>`);
+      if (inf.depth > 0.5) g.push(`<polyline points="${pts([A0, B0, B1, A1])}" fill="none" stroke="${COL.wall}" stroke-width="1.4"/>`);
+      else {
+        // Flush opening: short jambs across the wall line at both ends.
+        for (const q of [A0, A1]) {
+          const p0 = T(G.add(q, G.mul(inf.n, 4))), p1 = T(G.sub(q, G.mul(inf.n, 4)));
+          g.push(`<line x1="${f(p0.x)}" y1="${f(p0.y)}" x2="${f(p1.x)}" y2="${f(p1.y)}" stroke="${COL.wall}" stroke-width="1.4"/>`);
+        }
+      }
       if (!door) {
         // Sill line at the wall face, double glass line at the back.
         g.push(`<line x1="${f(a0.x)}" y1="${f(a0.y)}" x2="${f(a1.x)}" y2="${f(a1.y)}" stroke="#8a8a8a" stroke-width="0.75"/>`);
-        const off = G.mul(inf.n, Math.min(1.5, ob.d / 4));
+        const off = G.mul(inf.n, inf.depth > 0.5 ? Math.min(1.5, inf.depth / 4) : -1.2);
         for (const q of [[B0, B1], [G.add(B0, off), G.add(B1, off)]]) {
           const b0 = T(q[0]), b1 = T(q[1]);
           g.push(`<line x1="${f(b0.x)}" y1="${f(b0.y)}" x2="${f(b1.x)}" y2="${f(b1.y)}" stroke="${col}" stroke-width="1.2"/>`);
@@ -139,7 +146,7 @@
         const wdt = G.dist(B0, B1);
         if (ob.swing) {
           // Leaf drawn open at 90° into the room, with the swing arc.
-          const tip = G.add(hinge, G.mul(inf.n, wdt + ob.d));
+          const tip = G.add(hinge, G.mul(inf.n, wdt));
           const h_ = T(hinge), t_ = T(tip), o_ = T(other);
           g.push(`<line x1="${f(h_.x)}" y1="${f(h_.y)}" x2="${f(t_.x)}" y2="${f(t_.y)}" stroke="${col}" stroke-width="2.2" stroke-linecap="round"/>`);
           const r = G.dist(hinge, tip) * k;
@@ -235,7 +242,7 @@
         const anchor = vert ? (out.x > 0 ? 'start' : 'end') : 'middle';
         const nm = room.wallNames && room.wallNames[i];
         // Keep the label clear of window and door recesses behind this wall.
-        const deep = Math.max(0, ...byType('opening').map((ob) => { const inf = M.openingInfo(room, ob); return inf && inf.i === i ? ob.d * k : 0; }));
+        const deep = Math.max(0, ...byType('opening').map((ob) => { const inf = M.openingInfo(room, ob); return inf && inf.i === i ? inf.depth * k + (st.labels ? 14 : 0) : 0; }));
         const bx = m.x + out.x * ((vert ? 8 : 14) + deep), by = m.y + out.y * (14 + deep) + 4;
         g.push(txt(bx, by, fmt(L), { size: 11, color: COL.textSoft, anchor }));
         if (nm && !ex) g.push(txt(bx, vert ? by + 13 : by + out.y * 13, nm, { size: 10, color: '#a3a29d', anchor }));
