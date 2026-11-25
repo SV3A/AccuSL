@@ -5,12 +5,14 @@
 // allowed there; the import map in view3d.html resolves 'three'.
 (async function () {
 'use strict';
-let THREE, OrbitControls, CSS2DRenderer, CSS2DObject, RoomEnvironment;
+let THREE, OrbitControls, CSS2DRenderer, CSS2DObject, RoomEnvironment, RectAreaLightUniformsLib;
 try {
   THREE = await import('three');
   ({ OrbitControls } = await import('three/addons/controls/OrbitControls.js'));
   ({ CSS2DRenderer, CSS2DObject } = await import('three/addons/renderers/CSS2DRenderer.js'));
   ({ RoomEnvironment } = await import('three/addons/environments/RoomEnvironment.js'));
+  ({ RectAreaLightUniformsLib } = await import('three/addons/lights/RectAreaLightUniformsLib.js'));
+  RectAreaLightUniformsLib.init();
 } catch (e) {
   const m = document.getElementById('msg3d');
   m.hidden = false;
@@ -44,22 +46,54 @@ const ST = {
   dolly: 0, // cm along the listener's facing axis from the seat (negative: towards the rear wall)
 };
 // Lighting (Lighting panel). Sun direction: azimuth in plan degrees (0 = +x, counter-clockwise) and elevation.
-const LIGHT_DEFAULTS = { tone: 'ACESFilmic', exposure: 0.8, env: 1, hemi: 0.7, sun: 1.3, shadows: true, sunAz: 236, sunEl: 60 };
+// sunWindow: aim the sun in through the first window (sunSide: angle off the window's axis); otherwise sunAz.
+// lampOn / lampX / lampY (cm; null = room centre) / lumens / kelvin: a ceiling lamp (3D view only).
+const LIGHT_DEFAULTS = { tone: 'ACESFilmic', exposure: 0.8, env: 1, hemi: 0.7, sun: 3, shadows: true, sunWindow: true, sunSide: -20, sunAz: 236, sunEl: 35, lampOn: true, lampShow: false, lampX: null, lampY: null, lumens: 1200, kelvin: 3000, lampSpread: 70, daylight: 1.5, sunSoft: 6 };
 ST.light = Object.assign({}, LIGHT_DEFAULTS);
 // One-click looks. "Original" is the 3D view as it first was: no tone mapping, no environment light,
 // bright ambient light and the sun from the same direction.
 const LIGHT_PRESETS = [
   ['Studio', LIGHT_DEFAULTS],
-  ['Original', { tone: 'No', exposure: 1, env: 0, hemi: 1.6, sun: 1.3, shadows: true, sunAz: 236, sunEl: 59 }],
+  ['Original', { tone: 'No', exposure: 1, env: 0, hemi: 1.6, sun: 1.3, shadows: true, sunWindow: false, sunSide: -20, sunAz: 236, sunEl: 59, lampOn: false, lampShow: false, lampX: null, lampY: null, lumens: 1200, kelvin: 3000, lampSpread: 70, daylight: 0, sunSoft: 1 }],
 ];
+// Surface finishes (Surfaces panel), see js/surfaces3d.js.
+const SF = RA.surfaces3d;
+ST.finish = JSON.parse(JSON.stringify(SF.DEFAULTS));
+const FINISH_PRESETS = () => ({ room: JSON.parse(JSON.stringify(SF.DEFAULTS)), plain: JSON.parse(JSON.stringify(LOOK_PLAIN)) });
+// Each preset remembers its own settings: switching presets saves the active one and restores the other
+// as it was last left. Kept in web storage with the rest.
+const LIGHT_PRESET_DEFAULTS = () => Object.fromEntries(LIGHT_PRESETS.map(([n, v]) => [n, JSON.parse(JSON.stringify(v))]));
+ST.lightPreset = 'Studio';
+ST.lightSaved = LIGHT_PRESET_DEFAULTS();
+ST.finishPreset = 'room';
+const LOOK_PLAIN = { walls: { finish: 'paint', color: '#efece6' }, floor: { finish: 'plain', color: '#e3dccf' }, ceiling: { finish: 'paint', color: '#f4f3f0' }, desk: { finish: 'laminate', color: '#b99b74' } };
+ST.finishSaved = FINISH_PRESETS();
 // Eyes relative to the listener's ear position (centre between the ears): forward and up, cm.
 const EYE_FORWARD = 9, EYE_UP = 2.5;
 for (const [k, , d] of OPTS) ST.opt[k] = d;
 try {
   const s = JSON.parse(localStorage.getItem(V3_KEY));
-  if (s) { Object.assign(ST.opt, s.opt || {}); ST.view = s.view || ST.view; if (s.hfov) ST.hfov = s.hfov; if (s.screen) ST.screen = s.screen; if (s.light) Object.assign(ST.light, s.light); }
+  if (s) { Object.assign(ST.opt, s.opt || {}); ST.view = s.view || ST.view; if (s.hfov) ST.hfov = s.hfov; if (s.screen) ST.screen = s.screen; if (s.light) Object.assign(ST.light, s.light); if (s.finish) for (const k in ST.finish) Object.assign(ST.finish[k], s.finish[k] || {});
+    if (s.lightPreset && ST.lightSaved[s.lightPreset]) ST.lightPreset = s.lightPreset;
+    if (s.lightSaved) for (const n in ST.lightSaved) Object.assign(ST.lightSaved[n], s.lightSaved[n] || {});
+    if (s.finishPreset && ST.finishSaved[s.finishPreset]) ST.finishPreset = s.finishPreset;
+    if (s.finishSaved) for (const n in ST.finishSaved) for (const k in ST.finishSaved[n]) Object.assign(ST.finishSaved[n][k], (s.finishSaved[n] || {})[k] || {});
+    // the active preset's memory is the current state
+    ST.lightSaved[ST.lightPreset] = JSON.parse(JSON.stringify(ST.light));
+    ST.finishSaved[ST.finishPreset] = JSON.parse(JSON.stringify(ST.finish));
+  }
 } catch (e) { /* none */ }
-const saveOpts = () => { try { localStorage.setItem(V3_KEY, JSON.stringify({ opt: ST.opt, view: ST.view, hfov: ST.hfov, screen: ST.screen, light: ST.light })); } catch (e) { /* storage unavailable */ } };
+const saveOpts = () => {
+  // The active presets always hold the current settings.
+  ST.lightSaved[ST.lightPreset] = JSON.parse(JSON.stringify(ST.light));
+  ST.finishSaved[ST.finishPreset] = JSON.parse(JSON.stringify(ST.finish));
+  try {
+    localStorage.setItem(V3_KEY, JSON.stringify({
+      opt: ST.opt, view: ST.view, hfov: ST.hfov, screen: ST.screen, light: ST.light, finish: ST.finish,
+      lightPreset: ST.lightPreset, lightSaved: ST.lightSaved, finishPreset: ST.finishPreset, finishSaved: ST.finishSaved,
+    }));
+  } catch (e) { /* storage unavailable */ }
+};
 
 // ------------------------------------------------------------------ renderer
 const host = $('#gl');
@@ -72,7 +106,9 @@ try {
 }
 renderer.setPixelRatio(window.devicePixelRatio || 1);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// PCF shadows: robust at corners and edges; shadow.radius blurs them (Sun softness).
+// (VSM blurs more smoothly but leaks light and darkens edges where shadow casters meet.)
+renderer.shadowMap.type = THREE.PCFShadowMap;
 // Tone mapping, exposure and lights come from ST.light (Lighting panel); see applyLighting().
 host.appendChild(renderer.domElement);
 const labels = new CSS2DRenderer();
@@ -98,7 +134,20 @@ scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.3);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
+
 sun.shadow.bias = -0.0005;
+sun.shadow.normalBias = 0.02;
+// Walls, ceiling and window reveals cast shadows through invisible copies (always present, even where the
+// visible wall is cut away for the view), so sunlight only gets in through window openings.
+const shellMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
+function shadowShell(geometry) {
+  const m = new THREE.Mesh(geometry, shellMat);
+  m.castShadow = true;
+  m.receiveShadow = false;
+  m.renderOrder = -1;
+  root.add(m);
+  return m;
+}
 scene.add(sun, sun.target);
 const root = new THREE.Group();
 scene.add(root);
@@ -107,6 +156,46 @@ function showMsg(t) { const m = $('#msg3d'); m.textContent = t; m.hidden = !t; }
 
 // ------------------------------------------------------------------ helpers
 const mat = (color, extra) => new THREE.MeshStandardMaterial(Object.assign({ color, roughness: 0.85, metalness: 0 }, extra || {}));
+// Textured material for a surface kind ('walls', 'floor', 'ceiling', 'desk'). uvPerCm: UV units per cm
+// of the geometry (walls are built in cm, floor / ceiling / desk in m). rotation: texture rotation (rad).
+// Approximate colour of a light source at a colour temperature (K).
+function kelvinColor(k) {
+  const t = Math.max(1000, Math.min(40000, k)) / 100;
+  const r = t <= 66 ? 255 : 329.698727446 * Math.pow(t - 60, -0.1332047592);
+  const g = t <= 66 ? 99.4708025861 * Math.log(t) - 161.1195681661 : 288.1221695283 * Math.pow(t - 60, -0.0755148492);
+  const b = t >= 66 ? 255 : t <= 19 ? 0 : 138.5177312231 * Math.log(t - 10) - 305.0447927307;
+  const c = (v) => Math.max(0, Math.min(255, Math.round(v)));
+  return new THREE.Color(`rgb(${c(r)},${c(g)},${c(b)})`);
+}
+// Lamp brightness: candela = lumen / 4π, scaled to this scene's (uncalibrated) light levels.
+const LAMP_SCALE = 0.015;
+const texCache = new Map();
+function surfaceMat(kind, uvPerCm, extra, rotation) {
+  const s = ST.finish[kind], key = kind + '|' + s.finish + '|' + s.color + '|' + (s.finish === 'bagged' ? JSON.stringify(s.bag || {}) : '');
+  let t = texCache.get(key);
+  if (!t) {
+    const g = SF.generate(kind, s);
+    const mk = (c, srgb) => {
+      const tx = new THREE.CanvasTexture(c);
+      tx.wrapS = tx.wrapT = THREE.RepeatWrapping;
+      tx.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      if (srgb) tx.colorSpace = THREE.SRGBColorSpace;
+      return tx;
+    };
+    t = { g, map: mk(g.map, true), bump: g.bump ? mk(g.bump, false) : null };
+    texCache.set(key, t);
+  }
+  const prep = (tx) => {
+    if (!tx) return null;
+    const c = rotation ? tx.clone() : tx;
+    c.repeat.set(1 / (t.g.size[0] * uvPerCm), 1 / (t.g.size[1] * uvPerCm));
+    if (rotation) { c.rotation = rotation; c.needsUpdate = true; }
+    return c;
+  };
+  return new THREE.MeshStandardMaterial(Object.assign({
+    color: '#ffffff', map: prep(t.map), bumpMap: prep(t.bump), bumpScale: t.g.bumpScale, roughness: t.g.roughness, metalness: 0,
+  }, extra || {}));
+}
 const lineMat = (color, opts) => (opts && opts.dashed
   ? new THREE.LineDashedMaterial({ color, dashSize: opts.dash || 0.04, gapSize: opts.gap || 0.03, transparent: true, opacity: opts.opacity ?? 1 })
   : new THREE.LineBasicMaterial({ color, transparent: true, opacity: (opts && opts.opacity) ?? 1 }));
@@ -124,9 +213,10 @@ function prism(poly, z0, z1) {
   g.translate(0, z0 * K, 0);
   return g;
 }
+const shadeHex = (hex, f) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(hex.substr(i, 2), 16) * f).toString(16).padStart(2, '0')).join('');
 function solid(poly, z0, z1, color, o) {
   const g = prism(poly, z0, z1);
-  const m = new THREE.Mesh(g, mat(color, o && o.material));
+  const m = new THREE.Mesh(g, (o && o.mesh) || mat(color, o && o.material));
   m.castShadow = !(o && o.noShadow);
   m.receiveShadow = true;
   const grp = new THREE.Group();
@@ -157,6 +247,7 @@ function disposeRoot() {
   ST.walls = [];
   ST.ceiling = null;
   ST.heads = [];
+  ST.lamps = [];
 }
 
 // ------------------------------------------------------------------ scene from project
@@ -174,17 +265,27 @@ function build() {
   const floorShape = new THREE.Shape(V.map((p) => new THREE.Vector2(p.x * K, p.y * K)));
   const fg = new THREE.ShapeGeometry(floorShape);
   fg.rotateX(-Math.PI / 2);
-  const floor = new THREE.Mesh(fg, mat(COL.floor, { side: THREE.DoubleSide }));
+  const floor = new THREE.Mesh(fg, surfaceMat('floor', 0.01, { side: THREE.DoubleSide }));
   floor.receiveShadow = true;
   root.add(floor);
   const cg = fg.clone();
   cg.translate(0, H * K, 0);
-  const ceil = new THREE.Mesh(cg, mat(COL.ceiling, { side: THREE.DoubleSide, transparent: true, opacity: 0.55, depthWrite: false }));
+  const ceil = new THREE.Mesh(cg, surfaceMat('ceiling', 0.01, { side: THREE.DoubleSide, transparent: true, opacity: 0.55, depthWrite: false }));
   ceil.visible = opt.ceiling;
   root.add(ceil);
   ST.ceiling = ceil;
+  {
+    // Ceiling's shadow copy: 2 cm above the visible ceiling, covering the whole floor plan with a margin so it
+    // meets the (outward-shifted) wall copies without a slit.
+    const cb = G.bbox(V), m = 10;
+    const cs = new THREE.PlaneGeometry((cb.w + 2 * m) * K, (cb.h + 2 * m) * K);
+    cs.rotateX(-Math.PI / 2);
+    cs.translate(((cb.x0 + cb.x1) / 2) * K, H * K + 0.02, -((cb.y0 + cb.y1) / 2) * K);
+    shadowShell(cs);
+  }
   const openings = P.objects.filter((o) => o.type === 'opening' && o.visible !== false)
     .map((o) => ({ o, inf: M.openingInfo(P.room, o) })).filter((x) => x.inf);
+  const wallMat = surfaceMat('walls', 1, { side: THREE.DoubleSide });
   for (let i = 0; i < V.length; i++) {
     const a = V[i], b = V[(i + 1) % V.length];
     const len = G.dist(a, b), t = G.norm(G.sub(b, a));
@@ -202,10 +303,24 @@ function build() {
       pos.setXYZ(k, w.x, w.y, w.z);
     }
     g.computeVertexNormals();
-    const m = new THREE.Mesh(g, mat(COL.wall, { side: THREE.DoubleSide }));
+    const m = new THREE.Mesh(g, wallMat);
     m.receiveShadow = true;
     root.add(m);
     const meshes = [m];
+    // Shadow copy of the wall: 2 cm behind its surface (inside the wall) so it never coincides with the
+    // visible wall, and 4 cm longer at each end so the corners are closed.
+    {
+      const ext = 4, off = 2;
+      const s2 = new THREE.Shape([new THREE.Vector2(-ext, -ext), new THREE.Vector2(len + ext, -ext), new THREE.Vector2(len + ext, H + ext), new THREE.Vector2(-ext, H + ext)]);
+      s2.holes = sh.holes;
+      const g2 = new THREE.ShapeGeometry(s2), p2 = g2.attributes.position, n = N[i];
+      for (let k = 0; k < p2.count; k++) {
+        const u = p2.getX(k), z = p2.getY(k);
+        const w = W3(a.x + t.x * u - n.x * off, a.y + t.y * u - n.y * off, z);
+        p2.setXYZ(k, w.x, w.y, w.z);
+      }
+      shadowShell(g2);
+    }
     for (const { o, inf } of mine) meshes.push(...addRecess(o, inf));
     const mid = G.mid(a, b);
     ST.walls.push({ meshes, mid: W3(mid.x, mid.y, H / 2), out: wdir({ x: -N[i].x, y: -N[i].y }) });
@@ -282,11 +397,58 @@ function build() {
     }
   }
 
+  addCeilingLamp();
+  addWindowDaylight();
   placeSun();
   applyLighting();
 
   if (ST.first) { ST.first = false; setView(ST.view); }
   else if (ST.fp) placeEye(); // the listener may have moved
+}
+
+// Ceiling lamp (Lighting panel): light shining downwards from 10 cm below the ceiling, brightest straight
+// down and fading softly out to lampSpread degrees from vertical (like a shade or diffuser; nothing goes up).
+// With lampShow, also a round 30 cm fitting flush with the ceiling (glowing, casts no shadow).
+function lampPos() {
+  const P = ST.project, bb = G.bbox(P.room.vertices), L = ST.light;
+  return { x: L.lampX ?? (bb.x0 + bb.x1) / 2, y: L.lampY ?? (bb.y0 + bb.y1) / 2 };
+}
+// Diffuse daylight from the sky through each window: a soft area light filling the opening, facing into
+// the room (slightly cool). It has no shadows; the walls around the window are behind its plane anyway.
+const DAYLIGHT_COLOR = new THREE.Color('#e6eeff');
+const DAYLIGHT_SCALE = 10; // area-light luminance per slider step, matched to the scene's other light levels
+function addWindowDaylight() {
+  ST.daylights = [];
+  const P = ST.project;
+  for (const o of P.objects) {
+    if (o.type !== 'opening' || o.kind !== 'window' || o.visible === false) continue;
+    const inf = M.openingInfo(P.room, o);
+    if (!inf) continue;
+    const w = (inf.u1 - inf.u0) * K, h = (inf.z1 - inf.z0) * K, mid = G.mid(inf.A0, inf.A1), zc = (inf.z0 + inf.z1) / 2;
+    const rl = new THREE.RectAreaLight(DAYLIGHT_COLOR, 1, w, h);
+    rl.position.copy(W3(mid.x + inf.n.x * 0.5, mid.y + inf.n.y * 0.5, zc));
+    rl.lookAt(W3(mid.x + inf.n.x * 100, mid.y + inf.n.y * 100, zc));
+    root.add(rl);
+    ST.daylights.push(rl);
+  }
+}
+function addCeilingLamp() {
+  if (!ST.light.lampOn) return;
+  const P = ST.project, H = P.room.height, c = lampPos(), kc = kelvinColor(ST.light.kelvin);
+  if (ST.light.lampShow) {
+    const r = 15, h = 8, poly = [];
+    for (let i = 0; i < 32; i++) { const a = (i / 32) * Math.PI * 2; poly.push({ x: c.x + Math.cos(a) * r, y: c.y + Math.sin(a) * r }); }
+    root.add(solid(poly, H - h, H, '#f4f1ea', { material: { emissive: kc, emissiveIntensity: 1.4 }, noShadow: true, edgeOpacity: 0.3 }));
+  }
+  const pl = new THREE.SpotLight(kc, 1, 0, Math.min(89, ST.light.lampSpread ?? 70) * Math.PI / 180, 1, 2);
+  pl.position.copy(W3(c.x, c.y, H - 10));
+  pl.target.position.copy(W3(c.x, c.y, 0));
+  pl.shadow.mapSize.set(1024, 1024);
+  pl.shadow.bias = -0.002;
+  pl.shadow.normalBias = 0.02;
+  pl.shadow.camera.near = 0.05;
+  root.add(pl, pl.target);
+  ST.lamps.push({ light: pl });
 }
 
 // The recess of a window or door: reveals, sill and head, and the glass or door leaf at the back.
@@ -299,15 +461,17 @@ function addRecess(o, inf) {
     m.receiveShadow = true;
     root.add(m);
     out.push(m);
+    if (!(extra && extra.transparent)) shadowShell(g); // reveals, sill, head and door leaf block sunlight; glass does not
     return m;
   };
   const { A0, A1, B0, B1, z0, z1 } = inf;
   const P4 = (p, q, za, zb) => [W3(p.x, p.y, za), W3(q.x, q.y, za), W3(q.x, q.y, zb), W3(p.x, p.y, zb)];
   if (inf.depth > 0.5) {
-    quad(P4(A0, B0, z0, z1), COL.wall);
-    quad(P4(A1, B1, z0, z1), COL.wall);
-    quad([W3(A0.x, A0.y, z0), W3(A1.x, A1.y, z0), W3(B1.x, B1.y, z0), W3(B0.x, B0.y, z0)], o.kind === 'door' ? COL.floor : COL.wall);
-    quad([W3(A0.x, A0.y, z1), W3(A1.x, A1.y, z1), W3(B1.x, B1.y, z1), W3(B0.x, B0.y, z1)], COL.wall);
+    const wc = ST.finish.walls.color;
+    quad(P4(A0, B0, z0, z1), wc);
+    quad(P4(A1, B1, z0, z1), wc);
+    quad([W3(A0.x, A0.y, z0), W3(A1.x, A1.y, z0), W3(B1.x, B1.y, z0), W3(B0.x, B0.y, z0)], o.kind === 'door' ? ST.finish.floor.color : wc);
+    quad([W3(A0.x, A0.y, z1), W3(A1.x, A1.y, z1), W3(B1.x, B1.y, z1), W3(B0.x, B0.y, z1)], wc);
   }
   if (o.kind === 'door') {
     if (!o.open) quad(P4(B0, B1, z0, z1), '#a07a52');
@@ -327,14 +491,15 @@ function addRecess(o, inf) {
 // A desk is a table: a 4 cm top on four legs (the simulation treats it the same way).
 function addDesk(o, opt) {
   const top = o.z + o.h, t = Math.min(4, o.h);
-  root.add(solid(M.footprint(o), top - t, top, COL.desk));
+  const F = G.dir(o.yaw), Uang = Math.atan2(-F.x, F.y); // the desk's width direction in plan
+  root.add(solid(M.footprint(o), top - t, top, null, { mesh: surfaceMat('desk', 0.01, null, -Uang) }));
   const leg = 5, inset = 4;
   if (o.h - t > 1 && o.w > 2 * (leg + inset) && o.d > 2 * (leg + inset)) {
     for (const [su, sv] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
       const c = M.local(o, su * (o.w / 2 - inset - leg / 2), sv * (o.d / 2 - inset - leg / 2));
       const F = G.dir(o.yaw), U = { x: F.y, y: -F.x };
       const sq = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => ({ x: c.x + U.x * a * leg / 2 + F.x * b * leg / 2, y: c.y + U.y * a * leg / 2 + F.y * b * leg / 2 }));
-      root.add(solid(sq, o.z, top - t, '#8a6d4b', { edgeOpacity: 0.3 }));
+      root.add(solid(sq, o.z, top - t, shadeHex(ST.finish.desk.color, 0.7), { edgeOpacity: 0.3 }));
     }
   }
   if (opt.names) root.add(label(o.name, W3(o.x, o.y, top + 4)));
@@ -505,7 +670,15 @@ function placeSun() {
   const bb = G.bbox(P.room.vertices), H = P.room.height;
   const c = W3((bb.x0 + bb.x1) / 2, (bb.y0 + bb.y1) / 2, 0);
   const span = Math.max(bb.w, bb.h) * K, dist = Math.max(span, H * K) * 3;
-  const az = (ST.light.sunAz * Math.PI) / 180, el = (ST.light.sunEl * Math.PI) / 180;
+  let azDeg = ST.light.sunAz;
+  const win = ST.light.sunWindow && P.objects.find((o) => o.type === 'opening' && o.kind === 'window' && o.visible !== false && M.openingInfo(P.room, o));
+  if (win) {
+    // Sun outside the window, shining in: the window wall's outward direction, turned by sunSide.
+    const inf = M.openingInfo(P.room, win);
+    azDeg = (Math.atan2(-inf.n.y, -inf.n.x) * 180) / Math.PI + ST.light.sunSide;
+  }
+  ST.sunAzNow = azDeg;
+  const az = (azDeg * Math.PI) / 180, el = (ST.light.sunEl * Math.PI) / 180;
   sun.position.set(c.x + dist * Math.cos(el) * Math.cos(az), dist * Math.sin(el), c.z - dist * Math.cos(el) * Math.sin(az));
   sun.target.position.copy(c);
   const sc = sun.shadow.camera;
@@ -520,7 +693,14 @@ function applyLighting() {
   renderer.toneMappingExposure = L.exposure;
   hemi.intensity = L.hemi;
   sun.intensity = L.sun;
+  for (const lp of ST.lamps || []) {
+    // All the light goes downwards: peak (straight-down) intensity of a diffusing fitting ≈ lumen / π.
+    lp.light.intensity = (L.lumens / Math.PI) * LAMP_SCALE;
+    lp.light.castShadow = L.shadows;
+  }
   const shadowsChanged = renderer.shadowMap.enabled !== L.shadows;
+  for (const rl of ST.daylights || []) rl.intensity = (L.daylight ?? 0) * DAYLIGHT_SCALE;
+  sun.shadow.radius = Math.max(1, L.sunSoft ?? 1);
   renderer.shadowMap.enabled = L.shadows;
   sun.castShadow = L.shadows;
   scene.traverse((o) => {
@@ -533,23 +713,43 @@ function applyLighting() {
 }
 const LIGHT_SLIDERS = [
   ['exposure', 'Exposure', 0.1, 3, 0.05], ['env', 'Environment light', 0, 3, 0.05], ['hemi', 'Ambient light', 0, 3, 0.05],
-  ['sun', 'Sun', 0, 4, 0.05], ['sunAz', 'Sun direction', 0, 360, 1], ['sunEl', 'Sun height', 5, 90, 1],
+  ['sun', 'Sun', 0, 4, 0.05], ['sunSoft', 'Sun softness', 1, 25, 1], ['daylight', 'Window daylight', 0, 6, 0.1],
+  ['sunSide', 'Sun angle at window', -70, 70, 1, 'win'], ['sunAz', 'Sun direction', 0, 360, 1, 'free'], ['sunEl', 'Sun height', 5, 90, 1],
 ];
 function buildLightPanel() {
   const L = ST.light;
   $('#lightpanel').innerHTML = `
-    <div class="lprow"><label>Look</label><span class="lppresets">${LIGHT_PRESETS.map(([n], i) => `<button data-lpreset="${i}"${JSON.stringify(LIGHT_PRESETS[i][1]) === JSON.stringify(L) ? ' class="on"' : ''}>${n}</button>`).join('')}</span></div>
+    <div class="lprow"><label>Look</label><span class="lppresets">${LIGHT_PRESETS.map(([n], i) => `<button data-lpreset="${i}"${n === ST.lightPreset ? ' class="on"' : ''}>${n}</button>`).join('')}<span class="lpmod" id="lpmod"></span></span></div>
     <div class="lprow"><label>Tone mapping</label><select data-l="tone">${TONES.map(([k, n]) => `<option value="${k}"${k === L.tone ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
-    ${LIGHT_SLIDERS.map(([k, n, lo, hi, st]) => `<div class="lprow"><label>${n}</label><input type="range" data-l="${k}" min="${lo}" max="${hi}" step="${st}" value="${L[k]}"><span class="lpv" data-v="${k}">${fmtL(k, L[k])}</span></div>`).join('')}
+    ${LIGHT_SLIDERS.filter((x) => !x[5] || (x[5] === 'win') === !!L.sunWindow).map(([k, n, lo, hi, st]) => `<div class="lprow"><label>${n}</label><input type="range" data-l="${k}" min="${lo}" max="${hi}" step="${st}" value="${L[k] ?? 0}"><span class="lpv" data-v="${k}">${fmtL(k, L[k] ?? 0)}</span></div>`).join('')}
+    <div class="lprow"><label class="chk"><input type="checkbox" data-l="sunWindow"${L.sunWindow ? ' checked' : ''}>Sun through the window</label></div>
     <div class="lprow"><label class="chk"><input type="checkbox" data-l="shadows"${L.shadows ? ' checked' : ''}>Shadows</label></div>
+    <div class="lprow lpsec"><label class="chk"><input type="checkbox" data-l="lampOn"${L.lampOn ? ' checked' : ''}>Ceiling lamp</label></div>
+    ${L.lampOn ? lampRows() : ''}
     <div class="lprow lpbtns"><button data-lreset>Reset to defaults</button></div>`;
 }
-const fmtL = (k, v) => (k === 'sunAz' || k === 'sunEl' ? Math.round(v) + '°' : (+v).toFixed(2));
+// Lamp controls: output, colour temperature and position (sliders over the room's extent).
+function lampRows() {
+  const L = ST.light, P = ST.project;
+  const bb = P && P.room.vertices.length > 2 ? G.bbox(P.room.vertices) : { x0: 0, x1: 400, y0: 0, y1: 300 };
+  const c = P ? lampPos() : { x: 200, y: 150 };
+  const rows = [
+    ['lumens', 'Light output', 100, 4000, 50, L.lumens], ['kelvin', 'Colour temperature', 2200, 6500, 50, L.kelvin],
+    ['lampSpread', 'Beam spread', 20, 85, 1, L.lampSpread ?? 70],
+    ['lampX', 'Position x', Math.floor(bb.x0), Math.ceil(bb.x1), 1, c.x], ['lampY', 'Position y', Math.floor(bb.y0), Math.ceil(bb.y1), 1, c.y],
+  ];
+  return rows.map(([k, n, lo, hi, st, v]) => `<div class="lprow bagrow"><label>${n}</label><input type="range" data-l="${k}" min="${lo}" max="${hi}" step="${st}" value="${v}"><span class="lpv" data-v="${k}">${fmtL(k, v)}</span></div>`).join('')
+    + `<div class="lprow bagrow"><span></span><button class="lpsmall" data-lcentre>Centre of the room</button></div>`
+    + `<div class="lprow bagrow"><label class="chk"><input type="checkbox" data-l="lampShow"${L.lampShow ? ' checked' : ''}>Show the lamp</label></div>`;
+}
+const fmtL = (k, v) => (k === 'sunSoft' ? Math.round(v) + ''
+  : k === 'sunAz' || k === 'sunEl' || k === 'sunSide' || k === 'lampSpread' ? Math.round(v) + '°'
+  : k === 'lumens' ? Math.round(v) + ' lm' : k === 'kelvin' ? Math.round(v) + ' K' : k === 'lampX' || k === 'lampY' ? Math.round(v) + ' cm' : (+v).toFixed(2));
 $('#lightbtn').addEventListener('click', () => {
   const p = $('#lightpanel');
   p.hidden = !p.hidden;
   $('#lightbtn').classList.toggle('on', !p.hidden);
-  if (!p.hidden) buildLightPanel();
+  if (!p.hidden) { buildLightPanel(); markLightModified(); }
 });
 $('#lightpanel').addEventListener('input', (e) => {
   const k = e.target.dataset.l;
@@ -557,19 +757,103 @@ $('#lightpanel').addEventListener('input', (e) => {
   ST.light[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.tagName === 'SELECT' ? e.target.value : parseFloat(e.target.value);
   const v = $(`#lightpanel [data-v="${k}"]`);
   if (v) v.textContent = fmtL(k, ST.light[k]);
-  if (k === 'sunAz' || k === 'sunEl') placeSun();
+  if (k === 'sunAz' || k === 'sunEl' || k === 'sunSide' || k === 'sunWindow') placeSun();
+  if (k === 'sunWindow' || k === 'lampOn') buildLightPanel(); // show the matching controls
+  if (k === 'lampOn' || k === 'lampShow' || k === 'lampX' || k === 'lampY' || k === 'kelvin' || k === 'lampSpread') { clearTimeout(lampTimer); lampTimer = setTimeout(() => build(), 40); }
   applyLighting();
   saveOpts();
-  $('#lightpanel').querySelectorAll('[data-lpreset]').forEach((b) => b.classList.toggle('on', JSON.stringify(LIGHT_PRESETS[+b.dataset.lpreset][1]) === JSON.stringify(ST.light)));
+  markLightModified();
 });
+function markLightModified() {
+  const def = LIGHT_PRESETS.find(([n]) => n === ST.lightPreset)[1], el = $('#lpmod');
+  if (el) el.textContent = JSON.stringify(def) === JSON.stringify(ST.light) ? '' : '(modified)';
+}
+let lampTimer = 0;
 $('#lightpanel').addEventListener('click', (e) => {
+  if (e.target.closest('[data-lcentre]')) { ST.light.lampX = ST.light.lampY = null; buildLightPanel(); build(); saveOpts(); return; }
   const pb = e.target.closest('[data-lpreset]');
   if (!pb && !e.target.closest('[data-lreset]')) return;
-  ST.light = Object.assign({}, pb ? LIGHT_PRESETS[+pb.dataset.lpreset][1] : LIGHT_DEFAULTS);
-  buildLightPanel(); placeSun(); applyLighting(); saveOpts();
+  if (pb) {
+    // Remember the current preset as it is, then switch to the other one as it was last left.
+    saveOpts();
+    ST.lightPreset = LIGHT_PRESETS[+pb.dataset.lpreset][0];
+    ST.light = Object.assign({}, LIGHT_PRESETS[+pb.dataset.lpreset][1], ST.lightSaved[ST.lightPreset]);
+  } else {
+    ST.light = Object.assign({}, LIGHT_PRESETS.find(([n]) => n === ST.lightPreset)[1]); // reset only the active preset
+  }
+  saveOpts(); buildLightPanel(); markLightModified();
+  build(); // the lamp may have been switched on or off
 });
 // Keys typed in the panel must not move the listener view.
 $('#lightpanel').addEventListener('keydown', (e) => e.stopPropagation());
+
+// ------------------------------------------------------------------ surfaces panel
+const SURF_ROWS = [['walls', 'Walls'], ['floor', 'Floor'], ['ceiling', 'Ceiling'], ['desk', 'Desk top']];
+function buildSurfPanel() {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  $('#surfpanel').innerHTML = `
+    <div class="lprow"><label>Preset</label><span class="lppresets"><button data-spreset="room"${ST.finishPreset === 'room' ? ' class="on"' : ''}>My room</button><button data-spreset="plain"${ST.finishPreset === 'plain' ? ' class="on"' : ''}>Plain colours</button><span class="lpmod" id="spmod">${same(ST.finish, FINISH_PRESETS()[ST.finishPreset]) ? '' : '(modified)'}</span></span></div>
+    ${SURF_ROWS.map(([k, n]) => `<div class="sprow"><label>${n}</label>
+      <select data-sk="${k}">${SF.FINISHES[k].map(([f, fn]) => `<option value="${f}"${f === ST.finish[k].finish ? ' selected' : ''}>${fn}</option>`).join('')}</select>
+      <input type="color" data-sc="${k}" value="${ST.finish[k].color}" title="Colour"></div>${k === 'walls' && ST.finish.walls.finish === 'bagged' ? bagRows() : ''}`).join('')}
+    <p class="lpnote">Brick 24 × 5.5 cm with 1 cm joints, running bond; carpet tiles 48 × 48 cm; wood grain along the desk.</p>
+    <div class="lprow lpbtns"><button data-sreset>Reset to defaults</button></div>`;
+}
+// Bagged brick: how the bagging looks (see SF.BAG in js/surfaces3d.js).
+const BAG_SLIDERS = [
+  ['joint', 'Joints visible', 0, 0.5, 0.01, (v) => Math.round((v / 0.5) * 100) + ' %'],
+  ['flush', 'Filled flush', 0, 0.8, 0.01, (v) => Math.round((v / 0.8) * 100) + ' %'],
+  ['wobble', 'Edge irregularity', 0, 1.5, 0.05, (v) => v.toFixed(2) + ' cm'],
+];
+function bagRows() {
+  const b = Object.assign({}, SF.BAG, ST.finish.walls.bag || {});
+  return BAG_SLIDERS.map(([k, n, lo, hi, st, f]) => `<div class="lprow bagrow"><label>${n}</label><input type="range" data-sbag="${k}" min="${lo}" max="${hi}" step="${st}" value="${b[k]}"><span class="lpv" data-bv="${k}">${f(b[k])}</span></div>`).join('');
+}
+let surfTimer = 0;
+function surfChanged() {
+  saveOpts();
+  clearTimeout(surfTimer);
+  surfTimer = setTimeout(() => { build(); applyLighting(); }, 120); // colour pickers and sliders fire often
+}
+$('#surfbtn').addEventListener('click', () => {
+  const p = $('#surfpanel');
+  p.hidden = !p.hidden;
+  $('#surfbtn').classList.toggle('on', !p.hidden);
+  if (!p.hidden) { $('#lightpanel').hidden = true; $('#lightbtn').classList.remove('on'); buildSurfPanel(); }
+});
+$('#lightbtn').addEventListener('click', () => { $('#surfpanel').hidden = true; $('#surfbtn').classList.remove('on'); });
+$('#surfpanel').addEventListener('input', (e) => {
+  const t = e.target;
+  if (t.dataset.sk) {
+    const k = t.dataset.sk;
+    ST.finish[k].finish = t.value;
+    ST.finish[k].color = SF.FINISH_COLORS[t.value] || ST.finish[k].color;
+    if (t.value === 'bagged' && !ST.finish[k].bag) ST.finish[k].bag = Object.assign({}, SF.DEFAULTS.walls.bag);
+    buildSurfPanel();
+  } else if (t.dataset.sbag) {
+    const k = t.dataset.sbag, v = parseFloat(t.value);
+    ST.finish.walls.bag = Object.assign({}, SF.BAG, ST.finish.walls.bag || {}, { [k]: v });
+    const sl = BAG_SLIDERS.find((x) => x[0] === k);
+    $(`#surfpanel [data-bv="${k}"]`).textContent = sl[5](v);
+  }
+  else if (t.dataset.sc) ST.finish[t.dataset.sc].color = t.value;
+  else return;
+  surfChanged();
+  $('#spmod').textContent = JSON.stringify(ST.finish) === JSON.stringify(FINISH_PRESETS()[ST.finishPreset]) ? '' : '(modified)';
+});
+$('#surfpanel').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-spreset]');
+  const reset = e.target.closest('[data-sreset]');
+  if (!b && !reset) return;
+  if (b) {
+    saveOpts(); // remember the current preset as it is
+    ST.finishPreset = b.dataset.spreset;
+    ST.finish = JSON.parse(JSON.stringify(ST.finishSaved[ST.finishPreset]));
+  } else ST.finish = FINISH_PRESETS()[ST.finishPreset]; // reset only the active preset
+  buildSurfPanel();
+  surfChanged();
+});
+$('#surfpanel').addEventListener('keydown', (e) => e.stopPropagation());
 
 // ------------------------------------------------------------------ listener view (first person)
 // The camera sits at the listener's eyes and turns in place: drag to look around, scroll to change the
