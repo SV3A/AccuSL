@@ -5,7 +5,7 @@
 // allowed there; the import map in view3d.html resolves 'three'.
 (async function () {
 'use strict';
-let THREE, OrbitControls, CSS2DRenderer, CSS2DObject, RoomEnvironment, RectAreaLightUniformsLib;
+let THREE, OrbitControls, CSS2DRenderer, CSS2DObject, RoomEnvironment, RectAreaLightUniformsLib, RoundedBoxGeometry;
 try {
   THREE = await import('three');
   ({ OrbitControls } = await import('three/addons/controls/OrbitControls.js'));
@@ -13,6 +13,7 @@ try {
   ({ RoomEnvironment } = await import('three/addons/environments/RoomEnvironment.js'));
   ({ RectAreaLightUniformsLib } = await import('three/addons/lights/RectAreaLightUniformsLib.js'));
   RectAreaLightUniformsLib.init();
+  ({ RoundedBoxGeometry } = await import('three/addons/geometries/RoundedBoxGeometry.js'));
 } catch (e) {
   const m = document.getElementById('msg3d');
   m.hidden = false;
@@ -367,6 +368,8 @@ function build() {
     if (o.type === 'desk') { addDesk(o, opt); continue; }
     if (o.type === 'opening') { if (opt.names) { const inf = M.openingInfo(P.room, o); if (inf) { const c = G.mid(inf.A0, inf.A1); root.add(label(o.name, W3(c.x, c.y, inf.z1 + 4))); } } continue; }
     if (o.type === 'speaker') { addSpeaker(o, speakers.indexOf(o), opt); continue; }
+    const prop = propKind(o);
+    if (prop) { (prop === 'monitor' ? addMonitor : addKeyboard)(o); if (opt.names) root.add(label(o.name, W3(o.x, o.y, o.z + o.h + 4))); continue; }
     const fp = M.footprint(o);
     let color = COL[o.type] || COL.box, extra = {}, z0 = o.z, z1 = o.z + o.h;
     if (o.type === 'shape') {
@@ -493,8 +496,9 @@ function addRecess(o, inf) {
   if (o.kind === 'door') {
     if (!o.open) quad(P4(B0, B1, z0, z1), '#a07a52');
   } else {
-    const gl = quad(P4(B0, B1, z0, z1), '#9cc3e6', { transparent: true, opacity: 0.35, depthWrite: false, roughness: 0.1 });
+    const gl = quad(P4(B0, B1, z0, z1), '#dfe9f0', { transparent: true, opacity: 0.14, depthWrite: false, roughness: 0.05 });
     gl.receiveShadow = false;
+    out.push(addWindowFrame(inf));
   }
   // Outline of the opening at the wall face and at the back
   const e = [];
@@ -503,6 +507,50 @@ function addRecess(o, inf) {
   root.add(l1, l2);
   out.push(l1, l2);
   return out;
+}
+
+// Divided-light window (sprossevindue): a painted wooden frame at the glass, split into casements by
+// posts, each casement with its own frame and one glazing bar dividing off a small pane at the top.
+// The wood casts shadows, so the sun comes in as a pattern of panes.
+function addWindowFrame(inf) {
+  let { B0, B1 } = inf;
+  const W = G.dist(B0, B1), Hh = inf.z1 - inf.z0;
+  // Local frame in cm: x along the window, y up, z into the room (right-handed, so faces are not mirrored).
+  let ex = wdir(G.sub(B1, B0));
+  const ey = new THREE.Vector3(0, 1, 0);
+  if (new THREE.Vector3().crossVectors(ex, ey).dot(wdir(inf.n)) < 0) { [B0, B1] = [B1, B0]; ex = ex.negate(); }
+  const ez = new THREE.Vector3().crossVectors(ex, ey);
+  const grp = new THREE.Group();
+  grp.matrix.makeBasis(ex.multiplyScalar(K), ey.clone().multiplyScalar(K), ez.multiplyScalar(K)).setPosition(W3(B0.x, B0.y, inf.z0));
+  grp.matrixAutoUpdate = false;
+  root.add(grp);
+  const wood = mat('#f3f2ee', { roughness: 0.5 });
+  const bar = (x0, x1, y0, y1, depth, z) => {
+    if (x1 - x0 < 0.1 || y1 - y0 < 0.1) return;
+    propMesh(grp, new THREE.BoxGeometry(x1 - x0, y1 - y0, depth), wood, (x0 + x1) / 2, (y0 + y1) / 2, z);
+  };
+  // rectangle frame of width f around (x0..x1, y0..y1)
+  const ring = (x0, x1, y0, y1, f, fb, depth, z) => {
+    bar(x0, x1, y0, y0 + fb, depth, z); bar(x0, x1, y1 - f, y1, depth, z);
+    bar(x0, x0 + f, y0 + fb, y1 - f, depth, z); bar(x1 - f, x1, y0 + fb, y1 - f, depth, z);
+  };
+  const kf = Math.min(5, W / 8, Hh / 8), sf = Math.min(4.5, W / 10, Hh / 10), mb = Math.min(2.2, W / 20);
+  ring(0, W, 0, Hh, kf, kf * 1.2, 7, 1.5); // outer frame, a bit wider at the bottom
+  const n = W > 200 ? 3 : W > 90 ? 2 : 1, iw = W - 2 * kf, post = n > 1 ? kf : 0, cw = (iw - (n - 1) * post) / n;
+  const y0 = kf * 1.2, y1 = Hh - kf;
+  for (let i = 0; i < n; i++) {
+    const x0 = kf + i * (cw + post), x1 = x0 + cw;
+    if (i > 0) bar(x0 - post, x0, y0, y1, 7, 1.5);
+    ring(x0, x1, y0, y1, sf, sf * 1.15, 5, 2); // casement
+    const gx0 = x0 + sf, gx1 = x1 - sf, gy0 = y0 + sf * 1.15, gy1 = y1 - sf;
+    // one glazing bar near the top: a small top pane over a large one (with two casements, four panes)
+    const rows = Math.max(2, Math.round((gy1 - gy0) / 32)), yTop = gy0 + ((gy1 - gy0) * (rows - 1)) / rows;
+    bar(gx0, gx1, yTop - mb / 2, yTop + mb / 2, 3, 1);
+    // handle on the casement's free side
+    const hx = n === 1 ? x1 - sf / 2 : i % 2 ? x0 + sf / 2 : x1 - sf / 2;
+    propMesh(grp, new THREE.BoxGeometry(1.2, 10, 1.6), mat('#8d8f91', { roughness: 0.35, metalness: 0.8 }), hx, (y0 + y1) / 2, 5.3);
+  }
+  return grp;
 }
 
 // A desk is a table: a 4 cm top on four legs (the simulation treats it the same way).
@@ -613,6 +661,119 @@ function addSpeaker(o, i, opt) {
   dot.position.copy(W3(S.x, S.y, S.z)).addScaledVector(n, 0.004);
   root.add(dot);
   if (opt.names) root.add(label(o.name, W3(o.x, o.y, o.z + o.h + 4)));
+}
+
+// Shapes drawn as the real thing, recognised by name: a monitor / screen / TV, or a keyboard.
+function propKind(o) {
+  if (o.type !== 'shape' || o.shape !== 'rect') return null;
+  if (/keyboard/i.test(o.name || '')) return 'keyboard';
+  if (/monitor|display|screen|\btv\b/i.test(o.name || '')) return 'monitor';
+  return null;
+}
+// A group in the object's own frame, in cm: x to the right as seen from the front, y up from o.z, z out of the front.
+function propGroup(o) {
+  const F = G.dir(o.yaw);
+  const grp = new THREE.Group();
+  grp.matrix.makeBasis(wdir({ x: -F.y, y: F.x }).multiplyScalar(K), new THREE.Vector3(0, K, 0), wdir(F).multiplyScalar(K)).setPosition(W3(o.x, o.y, o.z));
+  grp.matrixAutoUpdate = false;
+  root.add(grp);
+  return grp;
+}
+function propMesh(grp, geo, material, x, y, z) {
+  const m = new THREE.Mesh(geo, material);
+  m.position.set(x, y, z);
+  m.castShadow = m.receiveShadow = true;
+  grp.add(m);
+  return m;
+}
+const rbox = (w, h, d, r) => new RoundedBoxGeometry(w, h, d, 3, Math.max(0.01, Math.min(r, w / 2, h / 2, d / 2) - 0.001));
+// The top of whatever the object stands on (a desk or table under it), else the floor.
+function supportBelow(o, p) {
+  let top = 0;
+  for (const q of ST.project.objects) {
+    if (q === o || q.visible === false || !(q.type === 'desk' || (q.type === 'shape' && !propKind(q)))) continue;
+    const t = q.z + q.h;
+    if (t <= o.z + 1 && t > top && G.pointInPoly(p, M.footprint(q))) top = t;
+  }
+  return top;
+}
+// Monitor: a slim panel filling the object's width and height at its front (thin bezels, a slightly deeper
+// chin, a glossy black screen that is off), on an aluminium stand behind it down to the desk.
+function addMonitor(o) {
+  const grp = propGroup(o), w = o.w, h = o.h;
+  const t = Math.max(1.2, Math.min(o.d * 0.6, 1.2 + w * 0.02, 5)), zf = o.d / 2, zc = zf - t / 2;
+  const housing = mat('#1d1d1f', { roughness: 0.45, metalness: 0.2 });
+  propMesh(grp, rbox(w, h, t, 0.5), housing, 0, h / 2, zc);
+  const bez = Math.max(0.5, w * 0.012), chin = bez * 2;
+  const screen = new THREE.MeshStandardMaterial({ color: '#06070a', roughness: 0.08, metalness: 0 });
+  const sc = propMesh(grp, new THREE.PlaneGeometry(w - 2 * bez, h - bez - chin), screen, 0, chin + (h - bez - chin) / 2, zf + 0.02);
+  sc.castShadow = false;
+  // power light, bottom right of the chin
+  const led = new THREE.Mesh(new THREE.CircleGeometry(0.12, 12), new THREE.MeshBasicMaterial({ color: '#e8f0ff' }));
+  led.position.set(w / 2 - 3 * bez, chin / 2, zf + 0.02);
+  grp.add(led);
+  // Stand: a mount plate on the back, a neck down to a flat foot resting on the surface below.
+  const alu = mat('#b8babd', { roughness: 0.3, metalness: 0.85 });
+  const zb = zf - t, my = h * 0.5;
+  propMesh(grp, rbox(Math.min(12, w * 0.3), Math.min(12, h * 0.35), 1, 0.3), housing, 0, my, zb - 0.5);
+  const backPlan = M.local(o, 0, zb - 8);
+  const baseY = supportBelow(o, backPlan) - o.z; // ≤ 0 (cm below the panel's bottom)
+  const footD = Math.min(20, Math.max(12, h * 0.45)), footW = Math.min(26, Math.max(14, w * 0.38));
+  const footZ = baseY > -3 ? zb - footD / 2 - 1 : zb - 4; // panel resting low: the foot reaches back behind it
+  propMesh(grp, rbox(footW, 0.8, footD, 0.4), alu, 0, baseY + 0.4, footZ);
+  const a = new THREE.Vector3(0, baseY + 0.8, footZ - footD * 0.15), b = new THREE.Vector3(0, my, zb - 1);
+  const len = a.distanceTo(b);
+  const neck = propMesh(grp, rbox(Math.min(7, w * 0.15), len, 1.6, 0.5), alu, 0, 0, 0);
+  neck.position.copy(a).add(b).multiplyScalar(0.5);
+  neck.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+}
+// Keyboard: a low case with keycaps in a standard layout (main block; with navigation keys and a numeric
+// pad when wide enough), spacebar towards the front. Dark shapes get a black keyboard, others aluminium
+// with white keys.
+const KB_MAIN = [
+  [1, -1, 1, 1, 1, 1, -0.5, 1, 1, 1, 1, -0.5, 1, 1, 1, 1],
+  [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2],
+  [1.5, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.5],
+  [1.75, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2.25],
+  [2.25, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2.75],
+  [1.25, 1.25, 1.25, 6.25, 1.25, 1.25, 1.25, 1.25],
+];
+const KB_NAV = [[1, 1, 1], [1, 1, 1], [1, 1, 1], [], [-1, 1], [1, 1, 1]];
+// numeric pad; [w, h] keys span rows downwards
+const KB_PAD = [[], [1, 1, 1, 1], [1, 1, 1, [1, 2]], [1, 1, 1], [1, 1, 1, [1, 2]], [2, 1]];
+function addKeyboard(o) {
+  const grp = propGroup(o), w = o.w, d = o.d, h = o.h;
+  const dark = o.color === 'dark';
+  const m = Math.max(0.6, Math.min(1.5, w * 0.03));
+  const layouts = [[15, false, false], [18.5, true, false], [23, true, true]];
+  let lay = layouts[0];
+  for (const L of layouts) if ((w - 2 * m) / L[0] >= 1.75) lay = L;
+  const px = Math.min(1.95, (w - 2 * m) / lay[0]), py = Math.min(px, (d - 2 * m) / 6.5);
+  const caseH = Math.max(0.5, h * (h >= 2.5 ? 0.5 : 0.6)), capH = Math.max(0.25, Math.min(1.2, h - caseH));
+  propMesh(grp, rbox(w, caseH, d, Math.min(0.6, caseH / 2)), mat(dark ? '#222326' : '#c9cbce', { roughness: dark ? 0.55 : 0.3, metalness: dark ? 0.1 : 0.8 }), 0, caseH / 2, 0);
+  const keys = [];
+  const block = (rows, x0) => rows.forEach((row, r) => {
+    let x = x0;
+    for (const k of row) {
+      const kw = Array.isArray(k) ? k[0] : k, kh = Array.isArray(k) ? k[1] : 1;
+      if (kw > 0) keys.push({ x: x + kw / 2, r: r + (r > 0 ? 0.5 : 0) + (kh - 1) / 2, w: kw, h: kh });
+      x += Math.abs(kw);
+    }
+  });
+  block(KB_MAIN, 0);
+  if (lay[1]) block(KB_NAV, 15.5);
+  if (lay[2]) block(KB_PAD, 19);
+  const gap = 0.3, x0 = -(lay[0] * px) / 2, z0 = -(6.5 * py) / 2;
+  const cap = rbox(1, 1, 1, 0.12);
+  const inst = new THREE.InstancedMesh(cap, mat(dark ? '#1b1c1f' : '#f3f3f1', { roughness: 0.55 }), keys.length);
+  const M4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
+  keys.forEach((k, i) => {
+    sc.set(k.w * px - gap, capH, k.h * py - gap);
+    pos.set(x0 + k.x * px, caseH + capH / 2, z0 + (k.r + 0.5) * py);
+    inst.setMatrixAt(i, M4.compose(pos, q, sc));
+  });
+  inst.castShadow = inst.receiveShadow = true;
+  grp.add(inst);
 }
 
 function addListener(o, opt) {
