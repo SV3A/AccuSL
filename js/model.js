@@ -110,6 +110,20 @@
           [[0, 0], [25, -3], [33, -6], [42, -9], [50, -12], [58, -15], [65, -18], [78, -21], [90, -23]],
         ],
         rear: [-3, -6, -10, -15, -20, -22, -25],
+      },
+      // Front-face layout for the 3D view, measured from a straight-on product photo scaled to the
+      // datasheet size. cm; x = right of centre as seen from the front, y = above the bottom.
+      // (The tweeter sits above the acoustic axis; Neumann's axis at 16.6 cm lies between the drivers.)
+      face: {
+        color: '#34373a', corner: 1.0,
+        waveguide: { x: 0, y: 22.4, rx: 6.8, ry: 5.5 },
+        tweeter: { x: 0, y: 22.8, r: 1.65 },
+        woofer: { x: 0, y: 9.3, r: 6.1, ring: 6.8, cone: 3.1 },
+        ports: [
+          [[-7.41, 5.61], [-6.2, 5.38], [-5.06, 4.25], [-3.73, 3.12], [-2.3, 2.45], [-2.3, 1.64], [-7.11, 1.64], [-7.41, 2.17]],
+          [[7.41, 5.61], [7.41, 2.17], [7.11, 1.64], [2.3, 1.64], [2.3, 2.45], [3.73, 3.12], [5.06, 4.25], [6.2, 5.38]],
+        ],
+        badge: { x: -6.5, y: 16.7, r: 1.2 },
       } },
     { name: 'Generic', w: 20, d: 25, h: 35, tweeter: 25, hDisp: 90, vDisp: 60 },
   ];

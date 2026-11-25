@@ -318,7 +318,74 @@ function addDesk(o, opt) {
   if (opt.names) root.add(label(o.name, W3(o.x, o.y, top + 4)));
 }
 
+// Speaker models with a known front (M.SPEAKERS[...].face) are drawn from that layout.
+function speakerFace(o) {
+  const m = M.SPEAKERS.find((x) => x.name === o.model && x.face);
+  return m && Math.abs(m.w - o.w) < 0.05 && Math.abs(m.h - o.h) < 0.05 ? m.face : null;
+}
+function addModelSpeaker(o, i, opt, face) {
+  // Local frame of the front face: x to the right as seen from the front, y up, z out of the face.
+  const F = G.dir(o.yaw);
+  const ex = wdir({ x: -F.y, y: F.x }), ey = new THREE.Vector3(0, 1, 0), ez = wdir(F);
+  const c = M.local(o, 0, o.d / 2);
+  const grp = new THREE.Group();
+  grp.matrix.makeBasis(ex, ey, ez).setPosition(W3(c.x, c.y, o.z));
+  grp.matrixAutoUpdate = false;
+  root.add(grp);
+  const S = (v) => v * K;
+  // Cabinet: the front outline (rounded corners) extruded back through the depth.
+  const w = o.w / 2, h = o.h, r = Math.min(face.corner || 0, w, h / 2);
+  const outline = new THREE.Shape();
+  outline.moveTo(S(-w + r), 0); outline.lineTo(S(w - r), 0); outline.quadraticCurveTo(S(w), 0, S(w), S(r));
+  outline.lineTo(S(w), S(h - r)); outline.quadraticCurveTo(S(w), S(h), S(w - r), S(h));
+  outline.lineTo(S(-w + r), S(h)); outline.quadraticCurveTo(S(-w), S(h), S(-w), S(h - r));
+  outline.lineTo(S(-w), S(r)); outline.quadraticCurveTo(S(-w), 0, S(-w + r), 0);
+  const cg = new THREE.ExtrudeGeometry(outline, { depth: S(o.d), bevelEnabled: false, curveSegments: 6 });
+  cg.translate(0, 0, -S(o.d));
+  const cab = new THREE.Mesh(cg, mat(face.color, { roughness: 0.55, metalness: 0.25 }));
+  cab.castShadow = true; cab.receiveShadow = true;
+  grp.add(cab);
+  grp.add(new THREE.LineSegments(new THREE.EdgesGeometry(cg, 40), lineMat('#111', { opacity: 0.7 })));
+  // Flat features just in front of the face (stacked by a fraction of a millimetre).
+  const flat = (shape, color, z, extra) => {
+    const m = new THREE.Mesh(new THREE.ShapeGeometry(shape, 32), mat(color, Object.assign({ roughness: 0.6 }, extra || {})));
+    m.position.z = z;
+    grp.add(m);
+    return m;
+  };
+  const ellipse = (x, y, rx, ry) => { const sh = new THREE.Shape(); sh.absellipse(S(x), S(y), S(rx), S(ry), 0, Math.PI * 2); return sh; };
+  const disc = (x, y, rr) => ellipse(x, y, rr, rr);
+  const wg = face.waveguide, tw = face.tweeter, wf = face.woofer;
+  if (wg) flat(ellipse(wg.x, wg.y, wg.rx, wg.ry), '#43464a', 0.0008);
+  if (wf) {
+    flat(disc(wf.x, wf.y, wf.ring), '#43464a', 0.0008);
+    flat(disc(wf.x, wf.y, wf.r), '#232527', 0.0012, { roughness: 0.9 });
+    flat(disc(wf.x, wf.y, wf.cone), '#1b1c1e', 0.0016, { roughness: 0.9 });
+  }
+  for (const pts of face.ports || []) flat(new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(S(x), S(y)))), '#0b0b0c', 0.0008, { roughness: 1 });
+  if (face.badge) {
+    const b = face.badge, sh = new THREE.Shape([[0, -1], [1, 0], [0, 1], [-1, 0]].map(([x, y]) => new THREE.Vector2(S(b.x + x * b.r), S(b.y + y * b.r))));
+    flat(sh, '#c9ccce', 0.0008, { roughness: 0.3, metalness: 0.5 });
+  }
+  if (tw) {
+    // Domed tweeter grille
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(S(tw.r), 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), mat('#1e2022', { roughness: 0.45 }));
+    dome.rotation.x = Math.PI / 2;
+    dome.scale.set(1, 0.7, 1);
+    dome.position.set(S(tw.x), S(tw.y), 0.0005);
+    grp.add(dome);
+  }
+  // Acoustic centre (as in the planner), in the speaker's colour
+  const src = M.source(o);
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.008, 12, 8), new THREE.MeshBasicMaterial({ color: SPK[i % SPK.length] }));
+  dot.position.copy(W3(src.x, src.y, src.z)).addScaledVector(ez, 0.004);
+  root.add(dot);
+  if (opt.names) root.add(label(o.name, W3(o.x, o.y, o.z + o.h + 4)));
+}
+
 function addSpeaker(o, i, opt) {
+  const face = speakerFace(o);
+  if (face) { addModelSpeaker(o, i, opt, face); return; }
   const fp = M.footprint(o);
   root.add(solid(fp, o.z, o.z + o.h, COL.speaker, { edge: '#111', edgeOpacity: 0.8 }));
   const F = G.dir(o.yaw);
