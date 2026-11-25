@@ -109,6 +109,55 @@
       coneLayer = `<g clip-path="url(#roomclip)">${g.join('')}</g>`;
     }
 
+    // A window or door in a wall (plan symbols in the usual architectural style).
+    const drawOpening = (ob) => {
+      const inf = M.openingInfo(room, ob);
+      const g = [];
+      const door = ob.kind === 'door';
+      const col = door ? '#8a6d4b' : '#3d6aa3';
+      if (!inf) {
+        g.push(`<polygon points="${pts(M.footprint(ob))}" fill="none" stroke="#c62828" stroke-dasharray="4 3"/>`);
+        g.push(label(ob, T(ob).x, T(ob).y - 8));
+        return g.join('');
+      }
+      const { A0, A1, B0, B1 } = inf;
+      g.push(`<polygon points="${pts([A0, A1, B1, B0])}" fill="${door ? '#f6f1ea' : '#eef4fb'}" stroke="none"/>`);
+      // Erase the wall line across the opening, then draw the reveals.
+      const a0 = T(A0), a1 = T(A1);
+      g.push(`<line x1="${f(a0.x)}" y1="${f(a0.y)}" x2="${f(a1.x)}" y2="${f(a1.y)}" stroke="${door ? '#f6f1ea' : '#eef4fb'}" stroke-width="3.5"/>`);
+      g.push(`<polyline points="${pts([A0, B0, B1, A1])}" fill="none" stroke="${COL.wall}" stroke-width="1.4"/>`);
+      if (!door) {
+        // Sill line at the wall face, double glass line at the back.
+        g.push(`<line x1="${f(a0.x)}" y1="${f(a0.y)}" x2="${f(a1.x)}" y2="${f(a1.y)}" stroke="#8a8a8a" stroke-width="0.75"/>`);
+        const off = G.mul(inf.n, Math.min(1.5, ob.d / 4));
+        for (const q of [[B0, B1], [G.add(B0, off), G.add(B1, off)]]) {
+          const b0 = T(q[0]), b1 = T(q[1]);
+          g.push(`<line x1="${f(b0.x)}" y1="${f(b0.y)}" x2="${f(b1.x)}" y2="${f(b1.y)}" stroke="${col}" stroke-width="1.2"/>`);
+        }
+      } else {
+        const hinge = ob.flip ? B1 : B0, other = ob.flip ? B0 : B1;
+        const wdt = G.dist(B0, B1);
+        if (ob.swing) {
+          // Leaf drawn open at 90° into the room, with the swing arc.
+          const tip = G.add(hinge, G.mul(inf.n, wdt + ob.d));
+          const h_ = T(hinge), t_ = T(tip), o_ = T(other);
+          g.push(`<line x1="${f(h_.x)}" y1="${f(h_.y)}" x2="${f(t_.x)}" y2="${f(t_.y)}" stroke="${col}" stroke-width="2.2" stroke-linecap="round"/>`);
+          const r = G.dist(hinge, tip) * k;
+          const sweep = G.cross(G.sub(other, hinge), G.sub(tip, hinge)) > 0 ? 0 : 1;
+          g.push(`<path d="M${f(o_.x)} ${f(o_.y)}A${f(r)} ${f(r)} 0 0 ${sweep} ${f(t_.x)} ${f(t_.y)}" fill="none" stroke="${col}" stroke-width="0.8" stroke-dasharray="4 3"/>`);
+        } else if (!ob.open) {
+          const b0 = T(B0), b1 = T(B1);
+          g.push(`<line x1="${f(b0.x)}" y1="${f(b0.y)}" x2="${f(b1.x)}" y2="${f(b1.y)}" stroke="${col}" stroke-width="2.2"/>`);
+        }
+      }
+      if (st.labels) {
+        const m = T(G.mid(B0, B1)), out = G.mul(inf.n, -1);
+        const vert = Math.abs(out.x) > 0.7;
+        g.push(`<g ${FONT}>${txt(m.x + out.x * 10, m.y - out.y * 12 + 4, ob.name, { size: 11, color: col, anchor: vert ? (out.x > 0 ? 'start' : 'end') : 'middle' })}</g>`);
+      }
+      return g.join('');
+    };
+
     // ---- Objects (floor level first)
     const label = (ob, sx, sy) => {
       if (!st.labels) return '';
@@ -169,6 +218,9 @@
     if (hasRoom) o.push(`<polygon points="${pts(V)}" fill="none" stroke="${COL.wall}" stroke-width="2.5" stroke-linejoin="miter"/>`);
     if (c.sel === 'room' && !ex) o.push(`<polygon points="${pts(V)}" fill="none" stroke="${COL.sel}" stroke-opacity="0.35" stroke-width="8"/>`);
 
+    // ---- Windows and doors: a gap in the wall line, the recess behind it, the glass or door leaf
+    for (const ob of byType('opening')) o.push(drawOpening(ob));
+
     // Wall dimensions
     if (st.wallDims && hasRoom) {
       const g = [];
@@ -182,7 +234,9 @@
         const vert = Math.abs(nn.x) > 0.7;
         const anchor = vert ? (out.x > 0 ? 'start' : 'end') : 'middle';
         const nm = room.wallNames && room.wallNames[i];
-        const bx = m.x + out.x * (vert ? 8 : 14), by = m.y + out.y * 14 + 4;
+        // Keep the label clear of window and door recesses behind this wall.
+        const deep = Math.max(0, ...byType('opening').map((ob) => { const inf = M.openingInfo(room, ob); return inf && inf.i === i ? ob.d * k : 0; }));
+        const bx = m.x + out.x * ((vert ? 8 : 14) + deep), by = m.y + out.y * (14 + deep) + 4;
         g.push(txt(bx, by, fmt(L), { size: 11, color: COL.textSoft, anchor }));
         if (nm && !ex) g.push(txt(bx, vert ? by + 13 : by + out.y * 13, nm, { size: 10, color: '#a3a29d', anchor }));
       }
@@ -239,11 +293,11 @@
       for (const r of refl) {
         if (r.surface !== 'wall') continue;
         const col = SPK[r.si % SPK.length];
-        const a = V[r.wall], b = V[(r.wall + 1) % V.length];
+        const a = r.line ? r.line.a : V[r.wall], b = r.line ? r.line.b : V[(r.wall + 1) % V.length];
         const Si = G.reflect(r.S, a, b);
         const si = T(Si), p = T(r.P);
         g.push(`<line x1="${f(si.x)}" y1="${f(si.y)}" x2="${f(p.x)}" y2="${f(p.y)}" stroke="${col}" stroke-width="0.9" stroke-opacity="0.55" stroke-dasharray="2 3"/>`);
-        const key = r.spk.id + '|' + r.wall;
+        const key = r.spk.id + '|' + r.wall + (r.opening ? 'o' + r.opening.id : '');
         if (seen.has(key)) continue;
         seen.add(key);
         const s = r.spk;
@@ -351,7 +405,7 @@
           o.push(`<g transform="translate(${f(q.x - 5)} ${f(q.y - 6)})"><title>Locked</title><rect x="0" y="5" width="10" height="7.5" rx="1.2" fill="${COL.sel}"/><path d="M2.3 5V3.4a2.7 2.7 0 0 1 5.4 0V5" fill="none" stroke="${COL.sel}" stroke-width="1.5"/></g>`);
         }
       }
-      if (selObj && M.isSolid(selObj) && !selObj.locked) {
+      if (selObj && M.hasYaw(selObj) && !selObj.locked) {
         const hp = R.rotHandle(selObj, k);
         const base = T(selObj.type === 'listener' ? G.add(selObj, G.mul(G.dir(selObj.yaw), selObj.r)) : M.local(selObj, 0, selObj.d / 2));
         const h = T(hp);
@@ -459,6 +513,20 @@
   // Distances from the selected object to the nearest walls (dashed, purple).
   R.liveDims = (P, ob, T, N) => {
     const V = P.room.vertices, n = V.length;
+    if (ob.type === 'opening') {
+      // Distances along the wall from each end of the wall to the opening.
+      const inf = M.openingInfo(P.room, ob);
+      if (!inf) return '';
+      const g = [], off = G.mul(inf.n, 14 / 1);
+      for (const [p0, p1, d] of [[inf.a, inf.A0, inf.u0], [inf.A1, inf.b, inf.len - inf.u1]]) {
+        if (d < 0.5) continue;
+        const a = T(G.add(p0, off)), b = T(G.add(p1, off));
+        g.push(`<line x1="${f(a.x)}" y1="${f(a.y)}" x2="${f(b.x)}" y2="${f(b.y)}" stroke="${COL.sel}" stroke-width="1" stroke-dasharray="3 2"/>`);
+        const m = G.mid(a, b);
+        g.push(txt(m.x, m.y - 5, fmt(d), { size: 11, color: COL.sel }));
+      }
+      return `<g ${FONT}>${g.join('')}</g>`;
+    }
     const pts = ob.type === 'listener' ? [{ x: ob.x, y: ob.y }] : M.footprint(ob);
     const cands = [];
     for (let i = 0; i < n; i++) {

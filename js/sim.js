@@ -25,6 +25,7 @@
     tiles: { name: 'Tiles / concrete floor', a: [0.01, 0.01, 0.015, 0.02, 0.02, 0.02, 0.02] },
     carpet: { name: 'Carpet on concrete', a: [0.02, 0.06, 0.14, 0.37, 0.60, 0.65, 0.65] },
     acoustictile: { name: 'Suspended acoustic tiles', a: [0.50, 0.70, 0.60, 0.70, 0.70, 0.50, 0.50] },
+    door: { name: 'Wooden door', a: [0.14, 0.10, 0.06, 0.08, 0.10, 0.10, 0.10] },
   };
   SIM.DESK_TOP = 4; // cm, thickness of a desk top as an obstacle
   SIM.DESK = [0.10, 0.07, 0.06, 0.06, 0.06, 0.06, 0.06]; // desk top (wood / laminate)
@@ -106,6 +107,10 @@
     else if (plane.kind === 'floor') key = mats.floor || 'woodfloor';
     else if (plane.kind === 'ceiling') key = mats.ceiling || 'drywall';
     if (plane.kind === 'desk') return { key: 'desk', name: 'Desk top', a: SIM.DESK };
+    if (plane.kind === 'pane' || plane.kind === 'reveal') {
+      // Glass, a door leaf, or the recess's reveals (same material as the wall they are cut into).
+      key = plane.mat === 'wall' ? (mats.wall && mats.wall[plane.wallI]) || mats.wallDefault || 'drywall' : plane.mat;
+    }
     const m = SIM.MATERIALS[key] || SIM.MATERIALS.drywall;
     return { key, name: m.name, a: m.a };
   };
@@ -121,6 +126,31 @@
     const empty = !!(sim && sim.empty); // empty room: walls, floor and ceiling only
     const desks = empty ? [] : P.objects.filter((o) => o.type === 'desk' && vis(o) && !o.absorber);
     for (const o of desks) planes.push({ kind: 'desk', o, name: o.name + ' top', z: o.z + o.h, poly: M.footprint(o) });
+    // Windows and doors: a hole in the wall plane, and the recess behind it: the glass or door leaf at
+    // the back ('pane'), two side reveals and the sill and head ('reveal', horizontal). An open door has no leaf.
+    const openings = [];
+    if (!empty) {
+      for (const o of P.objects.filter((x) => x.type === 'opening' && vis(x))) {
+        const inf = M.openingInfo(room, o);
+        if (!inf) continue;
+        const wall = planes[inf.i], tdir = inf.t, d = inf.depth;
+        const hole = { o, inf, u0: inf.u0, u1: inf.u1, z0: inf.z0, z1: inf.z1, pane: null };
+        (wall.holes = wall.holes || []).push(hole);
+        const what = o.kind === 'door' ? 'door' : 'window';
+        if (!(o.kind === 'door' && o.open)) {
+          hole.pane = { kind: 'pane', a: inf.B0, b: inf.B1, n: inf.n, z0: inf.z0, z1: inf.z1, len: inf.u1 - inf.u0, wallI: inf.i, o, mat: o.kind === 'door' ? 'door' : 'glass', name: o.name + (o.kind === 'door' ? ' (door leaf)' : ' (glass)') };
+          planes.push(hole.pane);
+        }
+        if (d > 0.5) {
+          planes.push({ kind: 'pane', a: inf.A0, b: inf.B0, n: tdir, z0: inf.z0, z1: inf.z1, len: d, wallI: inf.i, o, mat: 'wall', name: o.name + ' reveal', reveal: true });
+          planes.push({ kind: 'pane', a: inf.A1, b: inf.B1, n: G.mul(tdir, -1), z0: inf.z0, z1: inf.z1, len: d, wallI: inf.i, o, mat: 'wall', name: o.name + ' reveal', reveal: true });
+          const rect = [inf.A0, inf.A1, inf.B1, inf.B0];
+          if (inf.z0 > 0.5) planes.push({ kind: 'reveal', up: true, z: inf.z0, poly: rect, wallI: inf.i, o, mat: 'wall', name: o.name + (what === 'window' ? ' sill' : ' threshold'), area: (inf.u1 - inf.u0) * d });
+          if (inf.z1 < H - 0.5) planes.push({ kind: 'reveal', up: false, z: inf.z1, poly: rect, wallI: inf.i, o, mat: 'wall', name: o.name + ' head', area: (inf.u1 - inf.u0) * d });
+        }
+        openings.push(hole);
+      }
+    }
     for (const pl of planes) pl.alpha = SIM.materialOf(sim, pl).a;
     // A desk is a table: only its top blocks sound (legs are ignored), so there is open air below it.
     const occluders = planes.filter((pl) => pl.kind === 'desk').map((pl) => ({ plane: pl, poly: pl.poly, z0: Math.max(pl.o.z, pl.z - SIM.DESK_TOP), z1: pl.z }));
@@ -130,7 +160,7 @@
         const alpha = SIM.absorberAlpha(o);
         return { o, poly: M.footprint(o), z0: o.z, z1: o.z + o.h, alpha, tdb: alpha.map((a) => 5 * Math.log10(Math.max(1e-6, 1 - a))) };
       });
-    const sc = { P, room, V, H, n, N, planes, occluders, absorbers, empty, diffraction: !!(sim && sim.diffraction), edges: [] };
+    const sc = { P, room, V, H, n, N, planes, occluders, absorbers, empty, openings, diffraction: !!(sim && sim.diffraction), edges: [] };
     if (sc.diffraction) sc.edges = SIM.edges(sc);
     return sc;
   };
@@ -187,8 +217,7 @@
     const { V, n } = sc;
     for (let j = 0; j < n; j++) {
       if ((endA && endA.kind === 'wall' && endA.i === j) || (endB && endB.kind === 'wall' && endB.i === j)) continue;
-      const h = G.segSeg(A, B, V[j], V[(j + 1) % n]);
-      if (h && h.t > 1e-6 && h.t < 1 - 1e-6 && h.u >= -1e-9 && h.u <= 1 + 1e-9) return true;
+      if (crossesWall(A, B, j, sc)) return true;
     }
     for (const oc of sc.occluders) {
       if (oc.plane === endA || oc.plane === endB) continue;
@@ -214,24 +243,26 @@
   };
 
   const front = (p, pl, H) => {
-    if (pl.kind === 'wall') return (p.x - pl.a.x) * pl.n.x + (p.y - pl.a.y) * pl.n.y > 1e-6;
+    if (pl.kind === 'wall' || pl.kind === 'pane') return (p.x - pl.a.x) * pl.n.x + (p.y - pl.a.y) * pl.n.y > 1e-6;
+    if (pl.kind === 'reveal') return pl.up ? p.z > pl.z + 1e-6 : p.z < pl.z - 1e-6;
     if (pl.kind === 'floor') return p.z > 1e-6;
     if (pl.kind === 'ceiling') return p.z < H - 1e-6;
     return p.z > pl.z + 1e-6; // desk top
   };
   const mirror = (p, pl, H) => {
-    if (pl.kind === 'wall') { const q = G.reflect(p, pl.a, pl.b); return { x: q.x, y: q.y, z: p.z }; }
+    if (pl.kind === 'wall' || pl.kind === 'pane') { const q = G.reflect(p, pl.a, pl.b); return { x: q.x, y: q.y, z: p.z }; }
     if (pl.kind === 'floor') return { x: p.x, y: p.y, z: -p.z };
     if (pl.kind === 'ceiling') return { x: p.x, y: p.y, z: 2 * H - p.z };
     return { x: p.x, y: p.y, z: 2 * pl.z - p.z };
   };
   // Where does the segment A -> B (A inside, B an image) cross plane pl? Null if outside the face.
   const hitPlane = (A, B, pl, sc) => {
-    if (pl.kind === 'wall') {
+    if (pl.kind === 'wall' || pl.kind === 'pane') {
       const h = G.segSeg(A, B, pl.a, pl.b);
       if (!h || h.t <= 1e-9 || h.t >= 1 - 1e-9 || h.u < -1e-9 || h.u > 1 + 1e-9) return null;
       const z = A.z + (B.z - A.z) * h.t;
-      if (z < 0 || z > sc.H) return null;
+      if (pl.kind === 'pane' ? z < pl.z0 || z > pl.z1 : z < 0 || z > sc.H) return null;
+      if (pl.holes && inHole(pl, h.u * pl.len, z)) return null; // no wall where the window or door is
       return { x: A.x + (B.x - A.x) * h.t, y: A.y + (B.y - A.y) * h.t, z };
     }
     const dz = B.z - A.z;
@@ -239,16 +270,24 @@
     const t = (pl.z - A.z) / dz;
     if (t <= 1e-9 || t >= 1 - 1e-9) return null;
     const Q = { x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t, z: pl.z };
-    if (!G.pointInPoly(Q, pl.kind === 'desk' ? pl.poly : sc.V)) return null;
+    if (!G.pointInPoly(Q, pl.kind === 'desk' || pl.kind === 'reveal' ? pl.poly : sc.V)) return null;
     return Q;
+  };
+  const inHole = (wall, u, z) => wall.holes.some((h) => u >= h.u0 - 1e-6 && u <= h.u1 + 1e-6 && z >= h.z0 - 1e-6 && z <= h.z1 + 1e-6);
+  // Does the leg A -> B cross wall plane j outside its openings?
+  const crossesWall = (A, B, j, sc) => {
+    const { V, n } = sc;
+    const h = G.segSeg(A, B, V[j], V[(j + 1) % n]);
+    if (!(h && h.t > 1e-6 && h.t < 1 - 1e-6 && h.u >= -1e-9 && h.u <= 1 + 1e-9)) return false;
+    const wall = sc.planes[j];
+    return !(wall.holes && inHole(wall, h.u * wall.len, A.z + (B.z - A.z) * h.t));
   };
   // Is the leg A -> B blocked by a wall (other than the ones its ends lie on) or a desk?
   const legBlocked = (A, B, endA, endB, sc) => {
     const { V, n } = sc;
     for (let j = 0; j < n; j++) {
       if ((endA && endA.kind === 'wall' && endA.i === j) || (endB && endB.kind === 'wall' && endB.i === j)) continue;
-      const h = G.segSeg(A, B, V[j], V[(j + 1) % n]);
-      if (h && h.t > 1e-6 && h.t < 1 - 1e-6 && h.u >= -1e-9 && h.u <= 1 + 1e-9) return true;
+      if (crossesWall(A, B, j, sc)) return true;
     }
     for (const oc of sc.occluders) {
       if (oc.plane === endA || oc.plane === endB) continue;
@@ -426,6 +465,13 @@
           for (let c = 0; c < cols; c++) {
             const u = (c + 0.5) * (pl.len / cols);
             const Q = { x: pl.a.x + t.x * u, y: pl.a.y + t.y * u, z };
+            const hole = pl.holes && pl.holes.find((h) => u >= h.u0 && u <= h.u1 && z >= h.z0 && z <= h.z1);
+            if (hole) {
+              // Inside a window or door: show what reaches the glass or leaf at the back of the recess.
+              const dd = hole.inf.depth;
+              val[r * cols + c] = hole.pane ? db(level({ x: Q.x - pl.n.x * dd, y: Q.y - pl.n.y * dd, z }, nrm, hole.pane)) : NaN;
+              continue;
+            }
             val[r * cols + c] = db(level(Q, nrm, pl));
           }
         }
@@ -476,11 +522,19 @@
       abs.push({ o, area: exposed, alpha: ab.alpha, thickness: o.type === 'rug' ? null : SIM.thickness(o) });
     }
     const surfaces = [];
+    // Openings: the wall loses the opening's area; the glass / door leaf and the reveals are added below.
+    for (const h of sc.openings || []) wallArea[h.inf.i] = Math.max(0, wallArea[h.inf.i] - ((h.u1 - h.u0) * (h.z1 - h.z0)) / 1e4);
     sc.planes.forEach((p) => {
-      if (p.kind === 'wall') surfaces.push({ name: p.name, area: wallArea[p.i], alpha: p.alpha, plane: p });
+      if (p.kind === 'pane') surfaces.push({ name: p.name, area: (p.len * (p.z1 - p.z0)) / 1e4, alpha: p.alpha, plane: p });
+      else if (p.kind === 'reveal') surfaces.push({ name: p.name, area: p.area / 1e4, alpha: p.alpha, plane: p });
+      else if (p.kind === 'wall') surfaces.push({ name: p.name, area: wallArea[p.i], alpha: p.alpha, plane: p });
       else if (p.kind === 'floor') surfaces.push({ name: 'Floor', area: floorArea, alpha: p.alpha, plane: p });
       else if (p.kind === 'ceiling') surfaces.push({ name: 'Ceiling', area: ceilArea, alpha: p.alpha, plane: p });
     });
+    // An open door absorbs everything that goes through it.
+    for (const h of sc.openings || []) {
+      if (!h.pane) surfaces.push({ name: h.o.name + ' (open)', area: ((h.u1 - h.u0) * (h.z1 - h.z0)) / 1e4, alpha: SIM.BANDS.map(() => 1), plane: null, open: true });
+    }
     const S = surfaces.reduce((t, s) => t + s.area, 0) + abs.reduce((t, a) => t + a.area, 0);
     const bands = SIM.BANDS.map((f, b) => {
       let A = 0;

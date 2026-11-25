@@ -16,6 +16,9 @@
     cloud: { label: 'Cloud', def: { w: 120, d: 120, h: 10, z: 230, yaw: 0, absorber: true } },
     rug: { label: 'Rug', def: { w: 200, d: 140, h: 1, z: 0, yaw: 0, absorber: true } },
     box: { label: 'Box', def: { w: 50, d: 50, h: 50, z: 0, yaw: 0, absorber: false } },
+    // A window or door opening in a wall. The object sits in the wall's recess, outside the room:
+    // its front (u axis, width w) lies on the wall surface, its back (depth d) is the glass or the door leaf.
+    opening: { label: 'Opening', def: { kind: 'window', w: 120, d: 20, h: 130, z: 90, yaw: 0, open: false, swing: true, flip: false, absorber: false } },
     shape: { label: 'Shape', def: { w: 60, d: 40, h: 50, z: 0, yaw: 90, shape: 'rect', color: 'gray', flip: false, absorber: false } },
     dim: { label: 'Distance', def: {} },
     angle: { label: 'Angle', def: {} },
@@ -38,12 +41,16 @@
       ...pos, P('z', 'Bottom height', 'cm'), P('yaw', 'Facing', '°'), P('w', 'Width', 'cm'), P('d', 'Depth', 'cm'), P('h', 'Height', 'cm'),
       P('flip', 'Hinge on the other side', '', 'bool'), P('absorber', 'Absorbs (counts as treatment)', '', 'bool')],
     box: [...pos, P('z', 'Bottom height', 'cm'), P('yaw', 'Facing', '°'), P('w', 'Width', 'cm'), P('d', 'Depth', 'cm'), P('h', 'Height', 'cm'), P('absorber', 'Absorbs', '', 'bool')],
+    opening: [P('kind', 'Kind', '', 'select:window,door'), P('along', 'Position along wall (from its start)', 'cm'), P('w', 'Width', 'cm'), P('h', 'Height', 'cm'),
+      P('z', 'Bottom height (sill)', 'cm'), P('d', 'Recess depth to glass / door', 'cm'),
+      P('open', 'Door is open (sound leaves the room)', '', 'bool'), P('swing', 'Draw door swing', '', 'bool'), P('flip', 'Hinge on the other side', '', 'bool')],
     dim: [],
     angle: [],
   };
 
   M.isSolid = (o) => o.type !== 'dim' && o.type !== 'angle';
-  M.hasYaw = (o) => M.isSolid(o);
+  M.hasYaw = (o) => M.isSolid(o) && o.type !== 'opening'; // openings take their wall's direction
+  M.OPENING_DEFAULTS = { window: { w: 120, h: 130, z: 90, d: 20 }, door: { w: 80, h: 200, z: 0, d: 10 } };
 
   M.frame = (o) => {
     const F = G.dir(o.yaw || 0);
@@ -294,6 +301,37 @@
     const p = G.add(a, G.mul(G.sub(b, a), t));
     const c = G.add(p, G.mul(N, o.d / 2));
     return { x: c.x, y: c.y, yaw: G.normDeg(G.angleOf(N)) };
+  };
+
+  // Put an opening into wall i at parameter t: its front on the wall line, its recess behind the wall.
+  M.openingPlacement = (room, i, t, o) => {
+    const V = room.vertices, n = V.length;
+    const a = V[i], b = V[(i + 1) % n], len = G.dist(a, b);
+    const N = G.inwardNormals(V)[i];
+    const h = Math.min(0.5, o.w / 2 / Math.max(len, 1e-9));
+    const tt = Math.max(h, Math.min(1 - h, t));
+    const p = G.add(a, G.mul(G.sub(b, a), tt));
+    const c = G.sub(p, G.mul(N, o.d / 2));
+    return { x: c.x, y: c.y, yaw: G.normDeg(G.angleOf(N)) };
+  };
+  // Where an opening sits: wall index, span along the wall (u0..u1 cm from the wall's start), heights,
+  // and the corners of the opening at the wall face (A0, A1) and at the back (B0, B1). Null if not in a wall.
+  M.openingInfo = (room, o) => {
+    const V = room.vertices, n = V.length;
+    if (n < 3 || o.type !== 'opening') return null;
+    const N = G.inwardNormals(V), F = G.dir(o.yaw);
+    const C = G.add(o, G.mul(F, o.d / 2)); // centre of the opening on the wall face
+    for (let i = 0; i < n; i++) {
+      const a = V[i], b = V[(i + 1) % n];
+      if (G.distSeg(C, a, b) > 0.5 || G.dot(N[i], F) < 0.9998) continue;
+      const len = G.dist(a, b), t = G.norm(G.sub(b, a));
+      const uc = G.dot(G.sub(C, a), t);
+      const u0 = Math.max(0, uc - o.w / 2), u1 = Math.min(len, uc + o.w / 2);
+      const A0 = G.add(a, G.mul(t, u0)), A1 = G.add(a, G.mul(t, u1));
+      const back = G.mul(N[i], -o.d);
+      return { i, a, b, len, t, n: N[i], u0, u1, uc, z0: o.z, z1: Math.min(room.height, o.z + o.h), depth: o.d, A0, A1, B0: G.add(A0, back), B1: G.add(A1, back) };
+    }
+    return null;
   };
 
   M.aimAt = (o, target) => {

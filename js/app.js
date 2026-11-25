@@ -21,6 +21,10 @@
       hint: 'Click to select, drag to move. Drag empty space to pan, scroll to zoom. Hold Shift while dragging to move straight sideways or up/down. Round handle rotates (Shift: 15° steps). Alt places freely.' },
     { id: 'room', label: 'Room', key: 'w', icon: ic('<path d="M5 6h18v11h-8v6H5z" stroke-width="2"/><rect x="3.5" y="4.5" width="3" height="3" fill="#6557d2" stroke="none"/><rect x="21.5" y="4.5" width="3" height="3" fill="#6557d2" stroke="none"/>'),
       hint: 'Click to place wall corners; they line up with earlier corners (dashed guide). Click the first corner or press Enter to close the room. Shift: 45° steps. Alt: no snapping. Esc cancels.' },
+    { id: 'window', label: 'Window', key: 'i', icon: ic('<path d="M3 9h22" stroke-width="2.4"/><rect x="8" y="9" width="12" height="6" fill="#eaf2fb" stroke="#3d6aa3"/><path d="M8 13.6h12" stroke="#3d6aa3"/>'),
+      hint: 'Click on a wall to put a window (opening with a recess and glass) into it; drag it along the wall. Set width, height, sill height and recess depth in the properties.' },
+    { id: 'door', label: 'Door', key: 'r', icon: ic('<path d="M3 9h5M20 9h5" stroke-width="2.4"/><path d="M8 9v12" stroke="#8a6d4b" stroke-width="1.8"/><path d="M8 21a12 12 0 0 0 12-12" stroke-dasharray="2 2"/>'),
+      hint: 'Click on a wall to put a door opening into it; drag it along the wall. Closed doors reflect like wood; tick Open to let sound leave the room there.' },
     { sep: true },
     { id: 'speaker', label: 'Speaker', key: 's', icon: ic('<rect x="8" y="3.5" width="12" height="21" rx="1.5" fill="#f1efe8"/><circle cx="14" cy="9" r="2.2"/><circle cx="14" cy="17.5" r="4"/>'),
       hint: 'Click to place a speaker. It is aimed at the listener when one exists.' },
@@ -125,6 +129,11 @@
     const lis = p.objects.filter((o) => o.type === 'listener' && o.visible !== false);
     const target = lis.find((l) => l.id === p.settings.pair.l) || lis[0];
     for (const o of p.objects) {
+      if (o.type === 'opening' && !M.openingInfo(p.room, o)) {
+        // The wall moved: put the opening back into the nearest wall, at the same place along it.
+        const r = openingSnap(o, M.local(o, 0, o.d / 2));
+        if (r) Object.assign(o, r);
+      }
       if (o.type === 'speaker' && o.aim && target) M.aimAt(o, target);
       if (o.type === 'dim' || o.type === 'angle') {
         for (const key of ['a', 'b', 'c']) {
@@ -252,6 +261,20 @@
     return null;
   }
   const MOUNTABLE = new Set(['panel', 'trap', 'desk', 'box', 'shape']);
+  // Openings always sit in a wall: the nearest one, by the point c (their position on the wall face).
+  function openingSnap(o, c) {
+    const room = P().room, V = room.vertices;
+    if (V.length < 3) return null;
+    let best = null;
+    for (let i = 0; i < V.length; i++) {
+      const a = V[i], b = V[(i + 1) % V.length];
+      const pr = G.project(c, a, b);
+      const t = Math.max(0, Math.min(1, pr.t));
+      const d = G.dist(c, G.add(a, G.mul(G.sub(b, a), t)));
+      if (!best || d < best.d) best = { d, i, t };
+    }
+    return best ? M.openingPlacement(room, best.i, best.t, o) : null;
+  }
 
   // lock: 'x' or 'y' keeps that coordinate exactly as given (straight dragging).
   function moveObject(o, c, e, lock) {
@@ -259,6 +282,7 @@
     const free = e && e.altKey;
     const p = st.snapGrid && !free ? gridSnap(c) : { x: c.x, y: c.y };
     if (lock) p[lock] = c[lock];
+    if (o.type === 'opening') { const r = openingSnap(o, p); if (r) Object.assign(o, r); else { o.x = p.x; o.y = p.y; } return; }
     o.x = p.x; o.y = p.y;
     if (st.snapWalls && !free && MOUNTABLE.has(o.type)) {
       const r = wallSnap(o, p);
@@ -314,7 +338,7 @@
   }
 
   // ------------------------------------------------------------------ hit testing
-  const HIT_ORDER = ['listener', 'speaker', 'dim', 'angle', 'trap', 'panel', 'shape', 'box', 'desk', 'rug', 'cloud'];
+  const HIT_ORDER = ['listener', 'speaker', 'dim', 'angle', 'opening', 'trap', 'panel', 'shape', 'box', 'desk', 'rug', 'cloud'];
   function hitObj(o, w, tol) {
     const p = P();
     if (o.type === 'dim') return G.distSeg(w, M.resolvePt(p, o.a), M.resolvePt(p, o.b)) < tol;
@@ -363,6 +387,7 @@
       return;
     }
     if (S.tool === 'dim' || S.tool === 'angle') return measureClick(e, w);
+    if (S.tool === 'window' || S.tool === 'door') return placeObject('opening', e, w, S.tool);
     placeObject(S.tool, e, w);
   });
 
@@ -555,9 +580,11 @@
     req();
   }
 
-  function placeObject(type, e, w) {
+  function placeObject(type, e, w, kind) {
     const p = P();
-    const o = M.create(p, type, { x: w.x, y: w.y });
+    const o = type === 'opening'
+      ? M.create(p, type, Object.assign({ x: w.x, y: w.y, kind, name: M.uniqueName(p, kind === 'door' ? 'Door' : 'Window') }, M.OPENING_DEFAULTS[kind]))
+      : M.create(p, type, { x: w.x, y: w.y });
     const lis = p.objects.find((x) => x.type === 'listener' && x.visible !== false);
     if (type === 'speaker' && lis) o.yaw = G.normDeg(G.angleOf(G.sub(lis, w)));
     if (type === 'listener') {
@@ -906,6 +933,7 @@
 
   // ------------------------------------------------------------------ object list (algebra view)
   const GROUPS = [
+    ['Windows and doors', ['opening']],
     ['Sources and listeners', ['speaker', 'listener']],
     ['Treatment', ['panel', 'trap', 'cloud', 'rug']],
     ['Furniture and reference', ['desk', 'shape', 'box']],
@@ -918,6 +946,7 @@
     }
     if (o.type === 'dim' || o.type === 'angle') return '#1565c0';
     if (o.type === 'shape') return (M.COLORS[o.color] || M.COLORS.gray)[1];
+    if (o.type === 'opening') return o.kind === 'door' ? '#8a6d4b' : '#3d6aa3';
     return (R.STYLE[o.type] || ['#ccc', '#666'])[1];
   }
   function valueText(o) {
@@ -929,6 +958,10 @@
       case 'dim': return fmt(G.dist(M.resolvePt(p, o.a), M.resolvePt(p, o.b))) + ' cm';
       case 'angle': return fmt(G.angleBetween(G.sub(M.resolvePt(p, o.a), M.resolvePt(p, o.b)), G.sub(M.resolvePt(p, o.c), M.resolvePt(p, o.b)))) + '°';
       case 'cloud': return `${fmt(o.w)} × ${fmt(o.d)} at ${fmt(o.z)} · ${xy}`;
+      case 'opening': {
+        const inf = M.openingInfo(p.room, o);
+        return `${o.kind === 'door' ? (o.open ? 'door, open' : 'door') : 'window'} ${fmt(o.w)} × ${fmt(o.h)}${o.z ? ' at ' + fmt(o.z) : ''} · ${fmt(o.d)} deep · ${inf ? M.wallName(p.room, inf.i) : 'not in a wall'}`;
+      }
       default: return `${fmt(o.w)} × ${fmt(o.d)} × ${fmt(o.h)} · ${xy}`;
     }
   }
@@ -1014,7 +1047,9 @@
           <p class="note">Pick a tool in the toolbar and click in the drawing to add objects. Click an object, or its row on the left, to edit its dimensions, height and orientation. All values are in centimetres and degrees; facing 0° points along +x, counter-clockwise.</p>
           <div class="btns"><button data-act="selroom">Edit room</button></div>`;
       } else {
-        const fields = (M.FIELDS[o.type] || []).filter((f) => f.k !== 'flip' || o.shape === 'door');
+        const fields = (M.FIELDS[o.type] || []).filter((f) => (o.type === 'opening'
+          ? !['open', 'swing', 'flip'].includes(f.k) || o.kind === 'door'
+          : f.k !== 'flip' || o.shape === 'door'));
         const nSpk = P().objects.filter((x) => x.type === 'speaker').length;
         const preset = o.type === 'shape'
           ? `<table class="kv"><tr><td class="l">Preset</td><td class="in" style="width:160px"><select data-preset><option value="">Choose…</option>${M.PRESETS.map((q, i) => `<option value="${i}">${R.esc(q[0])}</option>`).join('')}</select></td></tr></table>`
@@ -1067,6 +1102,7 @@
 
   function getField(o, k) {
     const p = P();
+    if (k === 'along' && o) { const inf = M.openingInfo(p.room, o); return inf ? inf.uc : ''; }
     if (k === 'pname') return p.name || '';
     if (k === 'rh') return p.room.height;
     if (/^v[xy]\d+$/.test(k)) { const v = p.room.vertices[+k.slice(2)]; return v ? v[k[1]] : ''; }
@@ -1079,6 +1115,25 @@
   }
   function setField(o, k, val) {
     const p = P();
+    if (o && o.type === 'opening') {
+      const inf = M.openingInfo(p.room, o);
+      if (k === 'along') { if (inf) Object.assign(o, M.openingPlacement(p.room, inf.i, val / inf.len, o)); return; }
+      if (k === 'kind' && val !== o.kind) {
+        // Switch to typical sizes for the new kind and rename a default-named one.
+        o.kind = val;
+        Object.assign(o, M.OPENING_DEFAULTS[val]);
+        if (/^(Window|Door)( \d+)?$/.test(o.name)) o.name = M.uniqueName(p, val === 'door' ? 'Door' : 'Window');
+        if (inf) Object.assign(o, M.openingPlacement(p.room, inf.i, inf.uc / inf.len, o));
+        S.rebuild = true;
+        return;
+      }
+      if (k === 'w' || k === 'd') {
+        // Keep the opening centred where it was on its wall when its width or depth changes.
+        o[k] = Math.max(1, val);
+        if (inf) Object.assign(o, M.openingPlacement(p.room, inf.i, inf.uc / inf.len, o));
+        return;
+      }
+    }
     if (k === 'pname') { p.name = val; return; }
     if (k === 'rh') { p.room.height = Math.max(1, val); return; }
     if (/^v[xy]\d+$/.test(k)) { const v = p.room.vertices[+k.slice(2)]; if (v) v[k[1]] = val; return; }

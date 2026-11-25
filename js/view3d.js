@@ -156,15 +156,32 @@ function build() {
   ceil.visible = opt.ceiling;
   root.add(ceil);
   ST.ceiling = ceil;
+  const openings = P.objects.filter((o) => o.type === 'opening' && o.visible !== false)
+    .map((o) => ({ o, inf: M.openingInfo(P.room, o) })).filter((x) => x.inf);
   for (let i = 0; i < V.length; i++) {
     const a = V[i], b = V[(i + 1) % V.length];
-    const g = new THREE.BufferGeometry().setFromPoints([W3(a.x, a.y, 0), W3(b.x, b.y, 0), W3(b.x, b.y, H), W3(a.x, a.y, 0), W3(b.x, b.y, H), W3(a.x, a.y, H)]);
+    const len = G.dist(a, b), t = G.norm(G.sub(b, a));
+    // Wall as a shape in (along-wall, height) with holes for its windows and doors.
+    const sh = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(len, 0), new THREE.Vector2(len, H), new THREE.Vector2(0, H)]);
+    const mine = openings.filter((x) => x.inf.i === i);
+    for (const { inf } of mine) {
+      sh.holes.push(new THREE.Path([new THREE.Vector2(inf.u0, inf.z0), new THREE.Vector2(inf.u1, inf.z0), new THREE.Vector2(inf.u1, inf.z1), new THREE.Vector2(inf.u0, inf.z1)]));
+    }
+    const g = new THREE.ShapeGeometry(sh);
+    const pos = g.attributes.position;
+    for (let k = 0; k < pos.count; k++) {
+      const u = pos.getX(k), z = pos.getY(k);
+      const w = W3(a.x + t.x * u, a.y + t.y * u, z);
+      pos.setXYZ(k, w.x, w.y, w.z);
+    }
     g.computeVertexNormals();
     const m = new THREE.Mesh(g, mat(COL.wall, { side: THREE.DoubleSide }));
     m.receiveShadow = true;
     root.add(m);
+    const meshes = [m];
+    for (const { o, inf } of mine) meshes.push(...addRecess(o, inf));
     const mid = G.mid(a, b);
-    ST.walls.push({ mesh: m, mid: W3(mid.x, mid.y, H / 2), out: wdir({ x: -N[i].x, y: -N[i].y }) });
+    ST.walls.push({ meshes, mid: W3(mid.x, mid.y, H / 2), out: wdir({ x: -N[i].x, y: -N[i].y }) });
     if (opt.names) root.add(label(M.wallName(P.room, i), W3(mid.x, mid.y, 4), 'dim'));
   }
   // Room outline: floor and ceiling edges and the vertical corners
@@ -189,6 +206,7 @@ function build() {
   for (const o of objs) {
     if (o.type === 'listener') { addListener(o, opt); continue; }
     if (o.type === 'desk') { addDesk(o, opt); continue; }
+    if (o.type === 'opening') { if (opt.names) { const inf = M.openingInfo(P.room, o); if (inf) { const c = G.mid(inf.A0, inf.A1); root.add(label(o.name, W3(c.x, c.y, inf.z1 + 4))); } } continue; }
     if (o.type === 'speaker') { addSpeaker(o, speakers.indexOf(o), opt); continue; }
     const fp = M.footprint(o);
     let color = COL[o.type] || COL.box, extra = {}, z0 = o.z, z1 = o.z + o.h;
@@ -247,6 +265,41 @@ function build() {
   sc.updateProjectionMatrix();
 
   if (ST.first) { ST.first = false; setView(ST.view); }
+}
+
+// The recess of a window or door: reveals, sill and head, and the glass or door leaf at the back.
+function addRecess(o, inf) {
+  const out = [];
+  const quad = (p, color, extra) => {
+    const g = new THREE.BufferGeometry().setFromPoints([p[0], p[1], p[2], p[0], p[2], p[3]]);
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, mat(color, Object.assign({ side: THREE.DoubleSide }, extra || {})));
+    m.receiveShadow = true;
+    root.add(m);
+    out.push(m);
+    return m;
+  };
+  const { A0, A1, B0, B1, z0, z1 } = inf;
+  const P4 = (p, q, za, zb) => [W3(p.x, p.y, za), W3(q.x, q.y, za), W3(q.x, q.y, zb), W3(p.x, p.y, zb)];
+  if (inf.depth > 0.5) {
+    quad(P4(A0, B0, z0, z1), COL.wall);
+    quad(P4(A1, B1, z0, z1), COL.wall);
+    quad([W3(A0.x, A0.y, z0), W3(A1.x, A1.y, z0), W3(B1.x, B1.y, z0), W3(B0.x, B0.y, z0)], o.kind === 'door' ? COL.floor : COL.wall);
+    quad([W3(A0.x, A0.y, z1), W3(A1.x, A1.y, z1), W3(B1.x, B1.y, z1), W3(B0.x, B0.y, z1)], COL.wall);
+  }
+  if (o.kind === 'door') {
+    if (!o.open) quad(P4(B0, B1, z0, z1), '#a07a52');
+  } else {
+    const gl = quad(P4(B0, B1, z0, z1), '#9cc3e6', { transparent: true, opacity: 0.35, depthWrite: false, roughness: 0.1 });
+    gl.receiveShadow = false;
+  }
+  // Outline of the opening at the wall face and at the back
+  const e = [];
+  for (const [p, q] of [[A0, A1], [B0, B1]]) e.push(...P4(p, q, z0, z1), W3(p.x, p.y, z0));
+  const l1 = line(e.slice(0, 5), COL.edge, { opacity: 0.7 }), l2 = line(e.slice(5), COL.edge, { opacity: 0.5 });
+  root.add(l1, l2);
+  out.push(l1, l2);
+  return out;
 }
 
 // A desk is a table: a 4 cm top on four legs (the simulation treats it the same way).
@@ -384,7 +437,7 @@ function render() {
   controls.update();
   // Cut-away: hide walls between the camera and the room; hide the ceiling when looking from above.
   const H = ST.project ? ST.project.room.height * K : 0;
-  for (const w of ST.walls) w.mesh.visible = !(ST.opt.cutaway && tmp.copy(camera.position).sub(w.mid).dot(w.out) > 0);
+  for (const w of ST.walls) { const v = !(ST.opt.cutaway && tmp.copy(camera.position).sub(w.mid).dot(w.out) > 0); for (const m of w.meshes) m.visible = v; }
   if (ST.ceiling) ST.ceiling.visible = ST.opt.ceiling && !(ST.opt.cutaway && camera.position.y > H);
   // Hide a listener's head when the camera is inside or right at it (listener view).
   for (const h of ST.heads) { const show = camera.position.distanceTo(h.ear) > h.r * 3; for (const m of h.parts) m.visible = show; }

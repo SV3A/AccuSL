@@ -23,12 +23,21 @@
       .filter((o) => o.absorber && vis(o) && M.isSolid(o))
       .map((o) => ({ o, poly: M.footprint(o), z0: o.z, z1: o.z + o.h }));
 
-    // Does the plan segment p->q cross a wall other than `skip`?
+    // Windows and doors: holes in their walls, with the glass or door leaf set back by the recess depth.
+    const openings = P.objects.filter((o) => o.type === 'opening' && vis(o))
+      .map((o) => ({ o, inf: M.openingInfo(room, o) })).filter((x) => x.inf);
+    const inHole = (j, u, z) => openings.some(({ inf }) => inf.i === j && u >= inf.u0 && u <= inf.u1 && z >= inf.z0 && z <= inf.z1);
+
+    // Does the segment p->q cross a wall other than `skip`? Crossing through an opening is allowed
+    // (needs heights on both ends; plan-only points are tested against the wall line alone).
     const blocked = (p, q, skip) => {
       for (let j = 0; j < n; j++) {
         if (j === skip) continue;
         const h = G.segSeg(p, q, V[j], V[(j + 1) % n]);
-        if (h && h.t > 1e-6 && h.t < 1 - 1e-6 && h.u >= -1e-9 && h.u <= 1 + 1e-9) return true;
+        if (h && h.t > 1e-6 && h.t < 1 - 1e-6 && h.u >= -1e-9 && h.u <= 1 + 1e-9) {
+          if (p.z !== undefined && q.z !== undefined && inHole(j, h.u * G.dist(V[j], V[(j + 1) % n]), p.z + (q.z - p.z) * h.t)) continue;
+          return true;
+        }
       }
       return false;
     };
@@ -58,7 +67,7 @@
           Object.assign(r, offAxis(r.P));
           r.covered = coveredBy(S, r.P, L);
           r.spk = s; r.si = si; r.lis = l; r.S = S; r.L = L;
-          r.key = s.id + '|' + l.id + '|' + r.surface + (r.wall >= 0 ? r.wall : '');
+          r.key = s.id + '|' + l.id + '|' + r.surface + (r.wall >= 0 ? r.wall : '') + (r.opening ? 'o' + r.opening.id : '');
           res.refl.push(r);
         };
 
@@ -71,8 +80,9 @@
           if (!h || h.u < 0 || h.u > 1 || h.t <= 0 || h.t >= 1) continue;
           const z = S.z + (L.z - S.z) * h.t;
           if (z < 0 || z > room.height) continue;
-          if (blocked(S, h.p, i) || blocked(h.p, L, i)) continue;
+          if (inHole(i, h.u * G.dist(a, b), z)) continue; // lands in a window or door opening: no wall there
           const Pp = { x: h.p.x, y: h.p.y, z };
+          if (blocked(S, Pp, i) || blocked(Pp, L, i)) continue;
           const inc = G.angleBetween(
             { x: S.x - Pp.x, y: S.y - Pp.y },
             nn
@@ -82,6 +92,29 @@
           const vl = Math.hypot(v.x, v.y, v.z) || 1;
           const inc3 = (Math.acos(Math.min(1, Math.abs(v.x * nn.x + v.y * nn.y) / vl)) * 180) / Math.PI;
           push({ surface: 'wall', wall: i, wallName: M.wallName(room, i), P: Pp, path: G.dist3({ x: Si.x, y: Si.y, z: S.z }, L), inc: inc3, incPlan: inc });
+        }
+
+        // Window glass and closed doors, at the back of their recess
+        for (const { o, inf } of openings) {
+          if (o.kind === 'door' && o.open) continue; // an open door reflects nothing back
+          const a = inf.B0, b = inf.B1, nn = inf.n;
+          if (G.dot(G.sub(S, a), nn) <= 0 || G.dot(G.sub(L, a), nn) <= 0) continue;
+          const Si = G.reflect(S, a, b);
+          const h = G.segSeg(Si, L, a, b);
+          if (!h || h.u < 0 || h.u > 1 || h.t <= 0 || h.t >= 1) continue;
+          const z = S.z + (L.z - S.z) * h.t;
+          if (z < inf.z0 || z > inf.z1) continue;
+          const Pp = { x: h.p.x, y: h.p.y, z };
+          // Both legs must pass through the opening (the reveals block the rest).
+          if (blocked(S, Pp, -1) || blocked(Pp, L, -1)) continue;
+          const v = { x: S.x - Pp.x, y: S.y - Pp.y, z: S.z - Pp.z };
+          const vl = Math.hypot(v.x, v.y, v.z) || 1;
+          const inc3 = (Math.acos(Math.min(1, Math.abs(v.x * nn.x + v.y * nn.y) / vl)) * 180) / Math.PI;
+          push({
+            surface: 'wall', wall: inf.i, opening: o, line: { a, b },
+            wallName: M.wallName(room, inf.i) + ' ' + (o.kind === 'door' ? 'door' : 'window'),
+            P: Pp, path: G.dist3({ x: Si.x, y: Si.y, z: S.z }, L), inc: inc3, incPlan: G.angleBetween({ x: v.x, y: v.y }, nn),
+          });
         }
 
         // Ceiling and floor (plan position lies on the S-L line)

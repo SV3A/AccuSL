@@ -11,6 +11,7 @@
     speaker: ['#f1efe8', '#3f3e3a'], listener: ['#eeedfe', '#534ab7'], desk: ['#f4eee6', '#8a6d4b'],
     panel: ['#e1f5ee', '#0f6e56'], trap: ['#faece7', '#993c1d'], cloud: ['rgba(83,74,183,0.05)', '#52514e'],
     rug: ['rgba(140,110,180,0.08)', '#9b8bbf'], box: ['#efefef', '#777774'], shape: ['#efefef', '#9a9a9a'],
+    opening: ['#eaf2fb', '#3d6aa3'],
   };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const fmt = (n, d) => (Math.abs(n) < 1e-9 ? 0 : n).toFixed(d === undefined ? 1 : d);
@@ -31,7 +32,7 @@
   }
   function saveSim() { try { localStorage.setItem(SIM_KEY, JSON.stringify(ST.sim)); } catch (e) { /* storage unavailable */ } }
 
-  const pathKey = (p) => p.si + ':' + p.planes.map((pl) => pl.kind + (pl.kind === 'wall' ? pl.i : pl.kind === 'desk' ? pl.o.id : pl.kind === 'edge' ? pl.name : '')).join('>');
+  const pathKey = (p) => p.si + ':' + p.planes.map((pl) => pl.kind + (pl.kind === 'wall' ? pl.i : pl.kind === 'desk' ? pl.o.id : pl.kind === 'edge' || pl.kind === 'pane' || pl.kind === 'reveal' ? pl.name + (pl.reveal ? pl.a.x.toFixed(1) : '') : '')).join('>');
   const bandIdx = () => ST.sim.band;           // 0..6, or 7 = all bands
   const lvl = (p) => (bandIdx() >= NB ? p.dbAll : p.db[bandIdx()]);
   const bandName = () => (bandIdx() >= NB ? 'all bands' : SIM.BAND_LABELS[bandIdx()] + ' Hz');
@@ -292,7 +293,7 @@
     const pts = (a) => a.map((p) => { const q = T(p); return f1(q.x) + ',' + f1(q.y); }).join(' ');
     const g = [];
     g.push(`<polygon points="${pts(V)}" fill="#f7f5f2" stroke="#2b2b2b" stroke-width="2"/>`);
-    for (const t of ['rug', 'desk', 'box', 'shape', 'trap', 'panel', 'cloud', 'speaker']) {
+    for (const t of ['opening', 'rug', 'desk', 'box', 'shape', 'trap', 'panel', 'cloud', 'speaker']) {
       for (const o of P.objects) {
         if (o.type !== t || o.visible === false) continue;
         const [fill, stroke] = STYLE[t] || STYLE.box;
@@ -443,6 +444,16 @@
           if (ab.o.type !== 'trap') { const b2 = G.bbox(q); label(ctx, ab.o.name, b2.x0 + 3, b2.y0 + 11); }
         }
       }
+      if (m.kind === 'wall') {
+        // Windows and doors in this wall: dashed outline; inside it the map shows the glass / door leaf.
+        for (const h of pl.holes || []) {
+          const p0 = toC({ x: pl.a.x + t.x * h.u0, y: pl.a.y + t.y * h.u0, z: h.z1 }), p1 = toC({ x: pl.a.x + t.x * h.u1, y: pl.a.y + t.y * h.u1, z: h.z0 });
+          ctx.setLineDash([5, 3]); ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff';
+          ctx.strokeRect(Math.min(p0.x, p1.x), p0.y, Math.abs(p1.x - p0.x), p1.y - p0.y);
+          ctx.setLineDash([]);
+          label(ctx, h.o.name + (h.pane ? '' : ' (open)'), Math.min(p0.x, p1.x) + 3, p1.y - 4);
+        }
+      }
       if (m.kind === 'floor') {
         ctx.setLineDash([4, 3]); ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 1;
         for (const pl2 of sc.planes.filter((x) => x.kind === 'desk')) {
@@ -453,7 +464,7 @@
       }
       // Specular hits that reach the ear (strongest drawn last).
       const hits = [];
-      for (const p of paths) p.planes.forEach((q, i) => { if (q === pl) hits.push({ p, Q: p.pts[i + 1], bounce: i + 1 }); });
+      for (const p of paths) p.planes.forEach((q, i) => { if (q === pl || (m.kind === 'wall' && (q.kind === 'pane' || q.kind === 'reveal') && q.wallI === pl.i)) hits.push({ p, Q: p.pts[i + 1], bounce: i + 1 }); });
       hits.sort((a, b) => lvl(a.p) - lvl(b.p));
       for (const h of hits) {
         const c = toC(h.Q);
@@ -487,6 +498,11 @@
     const aRow = (a) => a.map((x) => `<td class="n">${fmt(x, 2)}</td>`).join('');
     const surfRows = st.surfaces.map((s) => {
       const pl = s.plane;
+      if (!pl || pl.kind === 'pane' || pl.kind === 'reveal') {
+        // Windows, doors and their reveals: material follows from the opening (reveals: the wall's).
+        const what = !pl ? 'open (absorbs all)' : pl.mat === 'wall' ? 'as its wall' : SIM.MATERIALS[pl.mat].name;
+        return `<tr><td>${esc(s.name)}</td><td class="n">${fmt(s.area, 2)}</td><td class="note">${esc(what)}</td>${aRow(s.alpha)}</tr>`;
+      }
       const key = pl.kind === 'wall' ? (mats.wall[pl.i] || mats.wallDefault) : pl.kind === 'floor' ? mats.floor : mats.ceiling;
       const sel = pl.kind === 'wall' ? `data-mat="wall" data-i="${pl.i}"` : `data-mat="${pl.kind}"`;
       return `<tr><td>${esc(s.name)}</td><td class="n">${fmt(s.area, 1)}</td><td><select ${sel}>${opt(key)}</select></td>${aRow(s.alpha)}</tr>`;
