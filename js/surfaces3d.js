@@ -11,10 +11,10 @@
     desk: [['oak', 'Oak'], ['walnut', 'Walnut'], ['laminate', 'Laminate']],
   };
   SF.DEFAULTS = {
-    walls: { finish: 'bagged', color: '#f3f1ec', bag: { joint: 0.2, flush: 0.3, wobble: 0.5 } },
-    floor: { finish: 'carpettiles', color: '#4a4c50' },
+    walls: { finish: 'bagged', color: '#f8f7f4', bag: { joint: 0.05, flush: 0.24, wobble: 0.8 } },
+    floor: { finish: 'carpettiles', color: '#515459' },
     ceiling: { finish: 'paint', color: '#f6f5f2' },
-    desk: { finish: 'oak', color: '#c9a36b' },
+    desk: { finish: 'laminate', color: '#e9cdb7' },
   };
   // Suggested colour when a finish is picked (the colour can still be changed afterwards).
   SF.FINISH_COLORS = { bagged: '#f3f1ec', paint: '#efece6', brick: '#9a4f37', concrete: '#a9a6a0', carpettiles: '#4a4c50', carpet: '#6b6660', planks: '#b48a5a', plain: '#e3dccf', oak: '#c9a36b', walnut: '#6b4a32', laminate: '#e9e6df' };
@@ -47,7 +47,7 @@
   // Brick face 24 × 5.5 cm with ~1 cm joints: a 25 × 6.5 cm module.
   SF.BRICK = { w: 24, h: 5.5, joint: 1 };
   // Bagging: how dark the remaining joints show, and how much of the wall has its joints filled flush (0..1).
-  SF.BAG = { joint: 0.2, flush: 0.3, wobble: 0.5 };
+  SF.BAG = { joint: 0.05, flush: 0.24, wobble: 0.8 };
 
   // Tileable value noise (fractal), values about 0..1. Lattice wraps at the texture size.
   function fbm(W, H, cell, octaves, seed) {

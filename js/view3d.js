@@ -35,27 +35,26 @@ const COL = {
   cloud: '#9c95d6', rug: '#b9abd5', box: '#c4c4c4',
 };
 const OPTS = [
-  ['names', 'Names', true], ['cutaway', 'Hide walls in front', true], ['ceiling', 'Ceiling', false], ['grid', 'Grid', false],
-  ['axes', 'Speaker axes', true], ['triangle', 'Listening triangle', true], ['refl', 'First reflections', false],
+  ['names', 'Names', false], ['cutaway', 'Hide walls in front', true], ['ceiling', 'Ceiling', false], ['grid', 'Grid', false],
+  ['axes', 'Speaker axes', false], ['triangle', 'Listening triangle', false], ['refl', 'First reflections', false],
 ];
 
 // ------------------------------------------------------------------ settings
 const ST = {
-  project: null, json: '', view: 'persp', opt: {}, walls: [], ceiling: null, heads: [], first: true,
+  project: null, json: '', view: 'top', opt: {}, walls: [], ceiling: null, heads: [], first: true,
   // Listener view (first person): eye position, look direction (plan yaw and pitch, degrees), horizontal field of view
-  fp: false, eye: null, look: { yaw: 0, pitch: 0 }, hfov: 75, screen: { w: '', dist: '' },
+  fp: false, eye: null, look: { yaw: 0, pitch: 0 }, hfov: 90, screen: { w: 10, dist: 9 },
   dolly: 0, // cm along the listener's facing axis from the seat (negative: towards the rear wall)
 };
 // Lighting (Lighting panel). Sun direction: azimuth in plan degrees (0 = +x, counter-clockwise) and elevation.
 // sunWindow: aim the sun in through the first window (sunSide: angle off the window's axis); otherwise sunAz.
 // lampOn / lampX / lampY (cm; null = room centre) / lumens / kelvin: a ceiling lamp (3D view only).
-const LIGHT_DEFAULTS = { tone: 'ACESFilmic', exposure: 0.8, env: 1, hemi: 0.7, sun: 3, bounce: 1, shadows: true, sunWindow: true, sunSide: -20, sunAz: 236, sunEl: 35, lampOn: true, lampShow: false, lampX: null, lampY: null, lumens: 1200, kelvin: 3000, lampSpread: 70, daylight: 1.5, sunSoft: 6 };
+const LIGHT_DEFAULTS = { tone: 'ACESFilmic', exposure: 0.65, env: 0.4, hemi: 0.65, sun: 3, bounce: 1.2, shadows: true, sunWindow: true, sunSide: 34, sunAz: 236, sunEl: 29, lampOn: true, lampShow: false, lampX: 191, lampY: 181, lumens: 1200, kelvin: 3000, lampSpread: 70, daylight: 1.5, sunSoft: 16 };
 ST.light = Object.assign({}, LIGHT_DEFAULTS);
-// One-click looks. "Original" is the 3D view as it first was: no tone mapping, no environment light,
-// bright ambient light and the sun from the same direction.
+// One-click looks. "Original" started as the 3D view as it first was (no tone mapping, bright ambient light).
 const LIGHT_PRESETS = [
   ['Studio', LIGHT_DEFAULTS],
-  ['Original', { tone: 'No', exposure: 1, env: 0, hemi: 1.6, sun: 1.3, bounce: 0, shadows: true, sunWindow: false, sunSide: -20, sunAz: 236, sunEl: 59, lampOn: false, lampShow: false, lampX: null, lampY: null, lumens: 1200, kelvin: 3000, lampSpread: 70, daylight: 0, sunSoft: 1 }],
+  ['Original', { tone: 'No', exposure: 0.8, env: 0.4, hemi: 1.6, sun: 1.3, bounce: 4.45, shadows: true, sunWindow: true, sunSide: 42, sunAz: 236, sunEl: 35, lampOn: true, lampShow: false, lampX: null, lampY: 192, lumens: 800, kelvin: 3150, lampSpread: 85, daylight: 0, sunSoft: 9 }],
 ];
 // Surface finishes (Surfaces panel), see js/surfaces3d.js.
 const SF = RA.surfaces3d;
@@ -67,7 +66,7 @@ const LIGHT_PRESET_DEFAULTS = () => Object.fromEntries(LIGHT_PRESETS.map(([n, v]
 ST.lightPreset = 'Studio';
 ST.lightSaved = LIGHT_PRESET_DEFAULTS();
 ST.finishPreset = 'room';
-const LOOK_PLAIN = { walls: { finish: 'paint', color: '#efece6' }, floor: { finish: 'plain', color: '#e3dccf' }, ceiling: { finish: 'paint', color: '#f4f3f0' }, desk: { finish: 'laminate', color: '#b99b74' } };
+const LOOK_PLAIN = { walls: { finish: 'paint', color: '#feffff' }, floor: { finish: 'plain', color: '#b6b6b6' }, ceiling: { finish: 'paint', color: '#f4f3f0' }, desk: { finish: 'laminate', color: '#b99b74' } };
 ST.finishSaved = FINISH_PRESETS();
 // Eyes relative to the listener's ear position (centre between the ears): forward and up, cm.
 const EYE_FORWARD = 9, EYE_UP = 2.5;
