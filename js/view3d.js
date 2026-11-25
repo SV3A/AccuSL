@@ -43,14 +43,23 @@ const ST = {
   fp: false, eye: null, look: { yaw: 0, pitch: 0 }, hfov: 75, screen: { w: '', dist: '' },
   dolly: 0, // cm along the listener's facing axis from the seat (negative: towards the rear wall)
 };
+// Lighting (Lighting panel). Sun direction: azimuth in plan degrees (0 = +x, counter-clockwise) and elevation.
+const LIGHT_DEFAULTS = { tone: 'ACESFilmic', exposure: 0.8, env: 1, hemi: 0.7, sun: 1.3, shadows: true, sunAz: 236, sunEl: 60 };
+ST.light = Object.assign({}, LIGHT_DEFAULTS);
+// One-click looks. "Original" is the 3D view as it first was: no tone mapping, no environment light,
+// bright ambient light and the sun from the same direction.
+const LIGHT_PRESETS = [
+  ['Studio', LIGHT_DEFAULTS],
+  ['Original', { tone: 'No', exposure: 1, env: 0, hemi: 1.6, sun: 1.3, shadows: true, sunAz: 236, sunEl: 59 }],
+];
 // Eyes relative to the listener's ear position (centre between the ears): forward and up, cm.
 const EYE_FORWARD = 9, EYE_UP = 2.5;
 for (const [k, , d] of OPTS) ST.opt[k] = d;
 try {
   const s = JSON.parse(localStorage.getItem(V3_KEY));
-  if (s) { Object.assign(ST.opt, s.opt || {}); ST.view = s.view || ST.view; if (s.hfov) ST.hfov = s.hfov; if (s.screen) ST.screen = s.screen; }
+  if (s) { Object.assign(ST.opt, s.opt || {}); ST.view = s.view || ST.view; if (s.hfov) ST.hfov = s.hfov; if (s.screen) ST.screen = s.screen; if (s.light) Object.assign(ST.light, s.light); }
 } catch (e) { /* none */ }
-const saveOpts = () => { try { localStorage.setItem(V3_KEY, JSON.stringify({ opt: ST.opt, view: ST.view, hfov: ST.hfov, screen: ST.screen })); } catch (e) { /* storage unavailable */ } };
+const saveOpts = () => { try { localStorage.setItem(V3_KEY, JSON.stringify({ opt: ST.opt, view: ST.view, hfov: ST.hfov, screen: ST.screen, light: ST.light })); } catch (e) { /* storage unavailable */ } };
 
 // ------------------------------------------------------------------ renderer
 const host = $('#gl');
@@ -64,9 +73,7 @@ try {
 renderer.setPixelRatio(window.devicePixelRatio || 1);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-// Filmic tone mapping and a soft studio environment for indirect light and reflections.
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.8;
+// Tone mapping, exposure and lights come from ST.light (Lighting panel); see applyLighting().
 host.appendChild(renderer.domElement);
 const labels = new CSS2DRenderer();
 labels.domElement.style.position = 'absolute';
@@ -86,7 +93,8 @@ controls.screenSpacePanning = true;
   scene.environment = pmrem.fromScene(new RoomEnvironment(renderer), 0.04).texture;
   pmrem.dispose();
 }
-scene.add(new THREE.HemisphereLight(0xffffff, 0xd9d3c7, 0.7));
+const hemi = new THREE.HemisphereLight(0xffffff, 0xd9d3c7, 0.7);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.3);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -274,14 +282,8 @@ function build() {
     }
   }
 
-  // Light and shadows sized to the room
-  const c = W3((bb.x0 + bb.x1) / 2, (bb.y0 + bb.y1) / 2, 0);
-  const span = Math.max(bb.w, bb.h) * K;
-  sun.position.set(c.x - span * 0.6, H * K * 3, c.z + span * 0.9);
-  sun.target.position.copy(c);
-  const sc = sun.shadow.camera;
-  sc.left = sc.bottom = -span; sc.right = sc.top = span; sc.near = 0.1; sc.far = H * K * 6 + span * 3;
-  sc.updateProjectionMatrix();
+  placeSun();
+  applyLighting();
 
   if (ST.first) { ST.first = false; setView(ST.view); }
   else if (ST.fp) placeEye(); // the listener may have moved
@@ -492,6 +494,82 @@ function setView(v) {
   controls.update();
   saveOpts();
 }
+
+// ------------------------------------------------------------------ lighting
+const TONES = [['No', 'None'], ['Linear', 'Linear'], ['Reinhard', 'Reinhard'], ['Cineon', 'Cineon'], ['ACESFilmic', 'ACES Filmic'], ['AgX', 'AgX'], ['Neutral', 'Neutral']]
+  .filter(([k]) => THREE[k + 'ToneMapping'] !== undefined);
+// Put the sun at its azimuth / elevation around the room and size its shadow area to the room.
+function placeSun() {
+  const P = ST.project;
+  if (!P || P.room.vertices.length < 3) return;
+  const bb = G.bbox(P.room.vertices), H = P.room.height;
+  const c = W3((bb.x0 + bb.x1) / 2, (bb.y0 + bb.y1) / 2, 0);
+  const span = Math.max(bb.w, bb.h) * K, dist = Math.max(span, H * K) * 3;
+  const az = (ST.light.sunAz * Math.PI) / 180, el = (ST.light.sunEl * Math.PI) / 180;
+  sun.position.set(c.x + dist * Math.cos(el) * Math.cos(az), dist * Math.sin(el), c.z - dist * Math.cos(el) * Math.sin(az));
+  sun.target.position.copy(c);
+  const sc = sun.shadow.camera;
+  sc.left = sc.bottom = -span; sc.right = sc.top = span; sc.near = 0.1; sc.far = dist * 2 + span * 2;
+  sc.updateProjectionMatrix();
+}
+function applyLighting() {
+  const L = ST.light;
+  const tone = THREE[L.tone + 'ToneMapping'];
+  const toneChanged = renderer.toneMapping !== (tone ?? THREE.ACESFilmicToneMapping);
+  renderer.toneMapping = tone ?? THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = L.exposure;
+  hemi.intensity = L.hemi;
+  sun.intensity = L.sun;
+  const shadowsChanged = renderer.shadowMap.enabled !== L.shadows;
+  renderer.shadowMap.enabled = L.shadows;
+  sun.castShadow = L.shadows;
+  scene.traverse((o) => {
+    if (!o.isMesh || !o.material) return;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      if (m.isMeshStandardMaterial) m.envMapIntensity = L.env;
+      if (toneChanged || shadowsChanged) m.needsUpdate = true; // shaders depend on these
+    }
+  });
+}
+const LIGHT_SLIDERS = [
+  ['exposure', 'Exposure', 0.1, 3, 0.05], ['env', 'Environment light', 0, 3, 0.05], ['hemi', 'Ambient light', 0, 3, 0.05],
+  ['sun', 'Sun', 0, 4, 0.05], ['sunAz', 'Sun direction', 0, 360, 1], ['sunEl', 'Sun height', 5, 90, 1],
+];
+function buildLightPanel() {
+  const L = ST.light;
+  $('#lightpanel').innerHTML = `
+    <div class="lprow"><label>Look</label><span class="lppresets">${LIGHT_PRESETS.map(([n], i) => `<button data-lpreset="${i}"${JSON.stringify(LIGHT_PRESETS[i][1]) === JSON.stringify(L) ? ' class="on"' : ''}>${n}</button>`).join('')}</span></div>
+    <div class="lprow"><label>Tone mapping</label><select data-l="tone">${TONES.map(([k, n]) => `<option value="${k}"${k === L.tone ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
+    ${LIGHT_SLIDERS.map(([k, n, lo, hi, st]) => `<div class="lprow"><label>${n}</label><input type="range" data-l="${k}" min="${lo}" max="${hi}" step="${st}" value="${L[k]}"><span class="lpv" data-v="${k}">${fmtL(k, L[k])}</span></div>`).join('')}
+    <div class="lprow"><label class="chk"><input type="checkbox" data-l="shadows"${L.shadows ? ' checked' : ''}>Shadows</label></div>
+    <div class="lprow lpbtns"><button data-lreset>Reset to defaults</button></div>`;
+}
+const fmtL = (k, v) => (k === 'sunAz' || k === 'sunEl' ? Math.round(v) + '°' : (+v).toFixed(2));
+$('#lightbtn').addEventListener('click', () => {
+  const p = $('#lightpanel');
+  p.hidden = !p.hidden;
+  $('#lightbtn').classList.toggle('on', !p.hidden);
+  if (!p.hidden) buildLightPanel();
+});
+$('#lightpanel').addEventListener('input', (e) => {
+  const k = e.target.dataset.l;
+  if (!k) return;
+  ST.light[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.tagName === 'SELECT' ? e.target.value : parseFloat(e.target.value);
+  const v = $(`#lightpanel [data-v="${k}"]`);
+  if (v) v.textContent = fmtL(k, ST.light[k]);
+  if (k === 'sunAz' || k === 'sunEl') placeSun();
+  applyLighting();
+  saveOpts();
+  $('#lightpanel').querySelectorAll('[data-lpreset]').forEach((b) => b.classList.toggle('on', JSON.stringify(LIGHT_PRESETS[+b.dataset.lpreset][1]) === JSON.stringify(ST.light)));
+});
+$('#lightpanel').addEventListener('click', (e) => {
+  const pb = e.target.closest('[data-lpreset]');
+  if (!pb && !e.target.closest('[data-lreset]')) return;
+  ST.light = Object.assign({}, pb ? LIGHT_PRESETS[+pb.dataset.lpreset][1] : LIGHT_DEFAULTS);
+  buildLightPanel(); placeSun(); applyLighting(); saveOpts();
+});
+// Keys typed in the panel must not move the listener view.
+$('#lightpanel').addEventListener('keydown', (e) => e.stopPropagation());
 
 // ------------------------------------------------------------------ listener view (first person)
 // The camera sits at the listener's eyes and turns in place: drag to look around, scroll to change the

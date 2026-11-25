@@ -38,3 +38,22 @@
 .fpmatch { color: var(--muted); }
 .fppos { color: #444; }
 .fppos button[hidden] { display: none; }
+
+#bar3d .act { height: 28px; margin-left: auto; }
+#bar3d .act.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+#lightpanel {
+  position: absolute; top: 10px; right: 10px; z-index: 5; width: 300px; padding: 10px 12px; background: #fff;
+  border: 1px solid var(--border); border-radius: 4px; box-shadow: 0 2px 8px rgba(0,0,0,.12); font-size: 12.5px;
+}
+#lightpanel[hidden] { display: none; }
+.lprow { display: grid; grid-template-columns: 112px 1fr 40px; align-items: center; gap: 8px; padding: 3px 0; }
+.lprow label { color: #444; }
+.lprow select { grid-column: 2 / 4; height: 26px; }
+.lprow input[type=range] { width: 100%; accent-color: var(--accent); }
+.lpv { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.lprow .chk { grid-column: 1 / 4; }
+.lpbtns { display: block; padding-top: 6px; }
+.lpbtns button { height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 4px; background: #fff; cursor: pointer; }
+.lppresets { grid-column: 2 / 4; display: flex; gap: 6px; }
+.lppresets button { height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 4px; background: #fff; cursor: pointer; }
+.lppresets button.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }

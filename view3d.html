@@ -29,9 +29,11 @@
     <span class="fpmatch" title="To compare with the real room, make the window cover the same angle of your vision: enter how wide the 3D window is on your screen and how far your eyes are from the screen.">Match screen: window <input type="number" id="scrw" min="1" step="0.5" placeholder="cm"> cm wide, eyes <input type="number" id="scrd" min="1" step="1" placeholder="cm"> cm away <button id="scrapply">Apply</button></span>
   </span>
   <span class="toggles" id="toggles"></span>
+  <button class="act" id="lightbtn" title="Tone mapping, exposure and lights">Lighting</button>
 </header>
 <main id="stage3d">
   <div id="gl"></div>
+  <div id="lightpanel" hidden></div>
   <div id="msg3d" class="msg3d" hidden></div>
   <div id="help3d">Drag to orbit · right-drag or Shift-drag to pan · scroll to zoom</div>
 </main>
