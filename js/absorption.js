@@ -1,11 +1,13 @@
 // Absorption of porous absorbers per octave band (125 Hz … 8 kHz). Shared by the planner and the simulation.
 //
 // With a flow resistivity σ [Pa·s/m²] the layer is modelled physically: Miki's empirical model
-// (Y. Miki, J. Acoust. Soc. Jpn. (E) 11(1), 1990) gives the material's characteristic impedance and
-// wavenumber from f/σ; a layer of thickness d on a rigid backing has surface impedance
-// Zs = −j·Zc·cot(k·d). The absorption is the random-incidence (statistical) value for a locally
-// reacting surface (Paris formula), averaged over three 1/3-octave points per octave band.
-// Without σ, typical published values by thickness are used.
+// (Y. Miki, J. Acoust. Soc. Jpn. (E) 11(1), 1990) gives the material's characteristic impedance Zc and
+// wavenumber k from f/σ. The layer (thickness d) sits on an air gap (depth g) in front of a rigid wall:
+//   air gap at incidence θ (extended reaction): Zg = −j·ρ0c0·cot(k0·g·cosθ) / cosθ   (rigid wall: Zg → ∞)
+//   porous layer over Zg (locally reacting):     Zs = Zc·(Zg·cos kd + j·Zc·sin kd) / (Zc·cos kd + j·Zg·sin kd)
+// The absorption is the random-incidence (statistical) value (Paris formula), averaged over three
+// 1/3-octave points per octave band. Without σ, typical published values by thickness are used; an
+// absorber with an air gap but no σ is computed with an assumed σ (the table has no way to include a gap).
 (function (RA) {
   'use strict';
   const AB = (RA.absorption = {});
@@ -36,6 +38,10 @@
   // ---- complex numbers as [re, im]
   const cmul = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
   const cdiv = (a, b) => { const d = b[0] * b[0] + b[1] * b[1]; return [(a[0] * b[0] + a[1] * b[1]) / d, (a[1] * b[0] - a[0] * b[1]) / d]; };
+  const csin = (z) => [Math.sin(z[0]) * Math.cosh(z[1]), Math.cos(z[0]) * Math.sinh(z[1])];
+  const ccos = (z) => [Math.cos(z[0]) * Math.cosh(z[1]), -Math.sin(z[0]) * Math.sinh(z[1])];
+  const cadd = (a, b) => [a[0] + b[0], a[1] + b[1]];
+  const J = [0, 1];
   const ccot = (z) => {
     const [x, y] = z;
     const sin = [Math.sin(x) * Math.cosh(y), Math.cos(x) * Math.sinh(y)];
@@ -43,14 +49,28 @@
     return cdiv(cos, sin);
   };
 
-  // Normalised surface impedance Zs/(ρ0·c0) of a layer (σ in Pa·s/m², d in m) on a rigid backing at f Hz.
-  AB.surfaceImpedance = (sigma, d, f) => {
+  // Miki: normalised characteristic impedance and complex wavenumber (e^{jωt}) of the material.
+  const miki = (sigma, f) => {
     const X = f / sigma;
     const a = Math.pow(X, -0.632), b = Math.pow(X, -0.618);
-    const zc = [1 + 0.0699 * a, -0.1071 * a];           // Zc / (ρ0 c0)
     const k0 = (2 * Math.PI * f) / C0;
-    const k = [k0 * (1 + 0.1093 * b), -k0 * 0.1597 * b]; // complex wavenumber (e^{jωt})
+    return { zc: [1 + 0.0699 * a, -0.1071 * a], k: [k0 * (1 + 0.1093 * b), -k0 * 0.1597 * b], k0 };
+  };
+  // Normalised surface impedance Zs/(ρ0·c0) of a layer (σ in Pa·s/m², d in m) on a rigid backing at f Hz.
+  AB.surfaceImpedance = (sigma, d, f) => {
+    const { zc, k } = miki(sigma, f);
     return cmul([0, -1], cmul(zc, ccot([k[0] * d, k[1] * d])));
+  };
+  // Same, with an air gap g (m) between the layer and the wall, for sound arriving at angle th (rad).
+  AB.surfaceImpedanceGap = (sigma, d, g, f, th) => {
+    const { zc, k, k0 } = miki(sigma, f);
+    if (!(g > 0)) return cmul([0, -1], cmul(zc, ccot([k[0] * d, k[1] * d])));
+    const c = Math.max(1e-6, Math.cos(th));
+    const zg = cmul([0, -1 / c], ccot([k0 * g * c, 0]));
+    const kd = [k[0] * d, k[1] * d], cs = ccos(kd), sn = csin(kd);
+    const num = cadd(cmul(zg, cs), cmul(J, cmul(zc, sn)));
+    const den = cadd(cmul(zc, cs), cmul(J, cmul(zg, sn)));
+    return cmul(zc, cdiv(num, den));
   };
   // Absorption at angle θ (radians from the normal) of a locally reacting surface with impedance z.
   const alphaAt = (z, th) => {
@@ -60,17 +80,20 @@
     return 1 - (r[0] * r[0] + r[1] * r[1]);
   };
   AB.alphaNormal = (sigma, d, f) => alphaAt(AB.surfaceImpedance(sigma, d, f), 0);
-  // Random incidence (Paris): α = ∫₀^{π/2} α(θ) sin 2θ dθ.
-  AB.alphaRandom = (sigma, d, f) => {
-    const z = AB.surfaceImpedance(sigma, d, f), N = 90;
+  // Random incidence (Paris): α = ∫₀^{π/2} α(θ) sin 2θ dθ. g: air gap in m (0 = on the wall).
+  AB.alphaRandom = (sigma, d, f, g) => {
+    const N = 90, rigid = !(g > 0), z0 = rigid ? AB.surfaceImpedance(sigma, d, f) : null;
     let s = 0;
-    for (let i = 0; i < N; i++) { const th = ((i + 0.5) / N) * (Math.PI / 2); s += alphaAt(z, th) * Math.sin(2 * th); }
+    for (let i = 0; i < N; i++) {
+      const th = ((i + 0.5) / N) * (Math.PI / 2);
+      s += alphaAt(rigid ? z0 : AB.surfaceImpedanceGap(sigma, d, g, f, th), th) * Math.sin(2 * th);
+    }
     return Math.max(0, Math.min(1, (s * Math.PI) / 2 / N));
   };
-  // Octave-band values for σ (Pa·s/m²) and thickness t (cm).
-  AB.fromFlowResistivity = (sigma, t) => AB.BANDS.map((f) => {
+  // Octave-band values for σ (Pa·s/m²), thickness t (cm) and air gap gap (cm).
+  AB.fromFlowResistivity = (sigma, t, gap) => AB.BANDS.map((f) => {
     let s = 0;
-    for (const m of [Math.pow(2, -1 / 3), 1, Math.pow(2, 1 / 3)]) s += AB.alphaRandom(sigma, t / 100, f * m);
+    for (const m of [Math.pow(2, -1 / 3), 1, Math.pow(2, 1 / 3)]) s += AB.alphaRandom(sigma, t / 100, f * m, (gap || 0) / 100);
     return s / 3;
   });
 
@@ -82,15 +105,37 @@
     return Math.min(o.w, o.d, o.h);
   };
   AB.SIGMA_RANGE = [500, 500000];
+  AB.ASSUMED_SIGMA = 10000;  // used for an air gap when no σ is given
+  AB.MAX_AUTO_GAP = 100;     // cm: farther from a wall than this counts as free-standing (no gap modelled)
   const hasSigma = (o) => typeof o.sigma === 'number' && o.sigma > 0;
-  // Absorption of an object per band, and how it was obtained.
-  AB.forObject = (o) => {
-    const t = AB.thickness(o);
-    if (hasSigma(o)) return { a: AB.fromFlowResistivity(o.sigma, t), model: 'flow', t, sigma: o.sigma };
-    if (o.type === 'rug') return { a: AB.CARPET.slice(), model: 'carpet', t };
-    return { a: AB.typical(t), model: 'typical', t };
+
+  // Air gap behind an absorber (cm), measured from the drawing: clouds up to the ceiling, everything
+  // else to the nearest wall. Rugs lie on the floor and have no air gap.
+  AB.autoGap = (o, room) => {
+    if (o.type === 'cloud') return room ? Math.max(0, room.height - (o.z + o.h)) : 0;
+    if (o.type === 'rug') return 0;
+    const V = room && room.vertices;
+    if (!V || V.length < 3) return 0;
+    const G = RA.geom, fp = RA.model.footprint(o);
+    let best = Infinity;
+    for (const p of fp) for (let i = 0; i < V.length; i++) best = Math.min(best, G.distSeg(p, V[i], V[(i + 1) % V.length]));
+    return best <= AB.MAX_AUTO_GAP ? Math.max(0, best) : 0;
   };
+  AB.gapOf = (o, room) => (o.type === 'rug' ? { gap: 0, measured: false }
+    : typeof o.gap === 'number' ? { gap: Math.max(0, o.gap), measured: false } : { gap: AB.autoGap(o, room), measured: true });
+
+  // Absorption of an object per band, and how it was obtained. room: for measuring the air gap.
+  AB.forObject = (o, room) => {
+    const t = AB.thickness(o);
+    const { gap, measured } = AB.gapOf(o, room);
+    const g = gap >= 0.5 ? gap : 0;
+    if (hasSigma(o)) return { a: AB.fromFlowResistivity(o.sigma, t, g), model: 'flow', t, sigma: o.sigma, gap: g, measured };
+    if (o.type === 'rug') return { a: AB.CARPET.slice(), model: 'carpet', t, gap: 0, measured };
+    if (g) return { a: AB.fromFlowResistivity(AB.ASSUMED_SIGMA, t, g), model: 'flow', t, sigma: AB.ASSUMED_SIGMA, assumed: true, gap: g, measured };
+    return { a: AB.typical(t), model: 'typical', t, gap: 0, measured };
+  };
+  const fmtGap = (r) => (r.gap ? ` + ${+r.gap.toFixed(1)} cm air gap${r.measured ? ' (measured)' : ''}` : '');
   AB.describe = (r) => (r.model === 'flow'
-    ? `porous ${+r.t.toFixed(1)} cm, ${Math.round(r.sigma).toLocaleString('en')} Pa·s/m²`
+    ? `porous ${+r.t.toFixed(1)} cm${fmtGap(r)}, ${Math.round(r.sigma).toLocaleString('en')} Pa·s/m²${r.assumed ? ' (assumed)' : ''}`
     : r.model === 'carpet' ? 'carpet / rug (typical)' : `porous ${+r.t.toFixed(1)} cm (typical values)`);
 })((window.RA = window.RA || {}));

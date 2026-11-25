@@ -49,7 +49,7 @@
   const AB = RA.absorption;
   SIM.porous = AB.typical;
   SIM.thickness = AB.thickness;
-  SIM.absorberAlpha = (o) => AB.forObject(o).a;
+  SIM.absorberAlpha = (o, room) => AB.forObject(o, room).a;
 
   // ------------------------------------------------------------------ directivity
   const GENERIC_W = [0.1, 0.2, 0.4, 0.7, 1, 1, 1];
@@ -136,7 +136,7 @@
     const absorbers = empty ? [] : P.objects
       .filter((o) => o.absorber && vis(o) && M.isSolid(o) && o.type !== 'speaker' && o.type !== 'listener')
       .map((o) => {
-        const info = AB.forObject(o), alpha = info.a;
+        const info = AB.forObject(o, room), alpha = info.a;
         return { o, info, poly: M.footprint(o), z0: o.z, z1: o.z + o.h, alpha, tdb: alpha.map((a) => 5 * Math.log10(Math.max(1e-6, 1 - a))) };
       });
     const sc = { P, room, V, H, n, N, planes, occluders, absorbers, empty, openings, diffraction: !!(sim && sim.diffraction), edges: [] };
