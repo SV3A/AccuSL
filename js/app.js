@@ -1412,12 +1412,41 @@
     else if (a === 'save') saveFile();
     else if (a === 'open') $('#fileinput').click();
     else if (a === 'export') exportSVG();
+    else if (a === 'sim') openSim();
     else if (a === 'example') { if (confirm('Replace the current project with the example room? You can undo this.')) setProject(M.defaultProject()); }
     else if (a === 'new') {
       if (confirm('Start a new project with an empty 400 × 300 cm room? You can undo this.')) {
         setProject({ name: 'Room plan', room: { height: 250, vertices: [{ x: 0, y: 0 }, { x: 400, y: 0 }, { x: 400, y: 300 }, { x: 0, y: 300 }] }, objects: [] });
       }
     }
+  });
+
+  // ------------------------------------------------------------------ simulation window (sim.html)
+  // The window asks for the project with a 'hello' message; afterwards every change is pushed to it.
+  let simWin = null, simSent = '', simTimer = 0;
+  const msgTarget = location.protocol === 'file:' || location.origin === 'null' ? '*' : location.origin;
+  function openSim() {
+    if (simWin && !simWin.closed) { simWin.focus(); postSim(true); return; }
+    simWin = window.open('sim.html', 'roomsim');
+  }
+  function postSim(force) {
+    if (!simWin || simWin.closed) return;
+    const json = JSON.stringify(P());
+    if (!force && json === simSent) return;
+    simSent = json;
+    try { simWin.postMessage({ type: 'roomplanner:project', json }, msgTarget); } catch (e) { /* window gone */ }
+  }
+  function queueSim() {
+    if (!simWin || simWin.closed || simTimer) return;
+    simTimer = setTimeout(() => { simTimer = 0; postSim(false); }, 120);
+  }
+  window.addEventListener('message', (e) => {
+    if (!e.data || e.data.type !== 'roomplanner:hello') return;
+    let mine = false;
+    try { mine = !!e.source && e.source.opener === window; } catch (err) { mine = false; }
+    if (!mine) return;
+    simWin = e.source;
+    postSim(true);
   });
 
   // ------------------------------------------------------------------ render loop
@@ -1439,6 +1468,7 @@
       if (S.rebuild) buildProps(); else refreshProps();
       if (S.tab === 'analysis') renderAnalysis();
       S.dirty = false;
+      queueSim();
     }
   }
 

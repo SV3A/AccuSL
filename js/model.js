@@ -67,7 +67,40 @@
     // Datasheet: 287 x 182 x 227 mm, acoustic axis 91 mm from the side / 166 mm from the bottom.
     // Dispersion = full -6 dB beamwidth read from Neumann's isobar plots, typical over 2-10 kHz
     // (horizontal about ±50°, narrowing to ±45° at 10 kHz; vertical about ±40°).
-    { name: 'Neumann KH 120 II', w: 18.2, d: 22.7, h: 28.7, tweeter: 16.6, hDisp: 100, vDisp: 80 },
+    { name: 'Neumann KH 120 II', w: 18.2, d: 22.7, h: 28.7, tweeter: 16.6, hDisp: 100, vDisp: 80,
+      // Octave-band directivity for the simulation, read by eye from Neumann's isobar plots:
+      // [angle°, dB re on-axis] per band 125 Hz … 8 kHz. Horizontal is symmetric; vertical up/down differ.
+      // Behind the speaker (90°…180°) is not in the plots; `rear` is an assumed level at 180°.
+      dir: {
+        h: [
+          [[0, 0], [90, -1]],
+          [[0, 0], [80, -3], [90, -3.5]],
+          [[0, 0], [67, -3], [90, -5]],
+          [[0, 0], [45, -3], [72, -6], [90, -8]],
+          [[0, 0], [37, -3], [55, -6], [72, -9], [90, -11.5]],
+          [[0, 0], [32, -3], [47, -6], [60, -9], [70, -12], [80, -15], [88, -18], [90, -18.5]],
+          [[0, 0], [32, -3], [45, -6], [55, -9], [63, -12], [72, -15], [80, -18], [88, -21], [90, -22]],
+        ],
+        up: [
+          [[0, 0], [90, -2]],
+          [[0, 0], [85, -3], [90, -3.5]],
+          [[0, 0], [55, -3], [85, -6], [90, -6.5]],
+          [[0, 0], [40, -3], [60, -6], [75, -9], [88, -12], [90, -12.5]],
+          [[0, 0], [20, -3], [35, -6], [55, -9], [75, -12], [90, -15]],
+          [[0, 0], [27, -3], [37, -6], [50, -9], [60, -12], [75, -15], [85, -18], [90, -19]],
+          [[0, 0], [28, -3], [35, -6], [45, -9], [55, -12], [65, -15], [80, -18], [90, -20]],
+        ],
+        down: [
+          [[0, 0], [90, -1]],
+          [[0, 0], [90, -2.5]],
+          [[0, 0], [72, -3], [90, -4.5]],
+          [[0, 0], [40, -3], [65, -6], [85, -9], [90, -9.5]],
+          [[0, 0], [22, -3], [40, -6], [55, -9], [65, -12], [80, -15], [90, -17]],
+          [[0, 0], [30, -3], [40, -6], [50, -9], [58, -12], [63, -15], [75, -18], [90, -21]],
+          [[0, 0], [25, -3], [33, -6], [42, -9], [50, -12], [58, -15], [65, -18], [78, -21], [90, -23]],
+        ],
+        rear: [-3, -6, -10, -15, -20, -22, -25],
+      } },
     { name: 'Generic', w: 20, d: 25, h: 35, tweeter: 25, hDisp: 90, vDisp: 60 },
   ];
   // Switch a speaker to a model, keeping its acoustic centre where it is in 3D.

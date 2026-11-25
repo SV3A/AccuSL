@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Room Simulation</title>
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/sim.css">
+</head>
+<body>
+<header id="simbar">
+  <div class="simtitle">Simulation <span id="srcinfo"></span></div>
+  <label class="ctl">Band <span id="bands" class="seg"></span></label>
+  <label class="ctl">Speaker <select id="spksel"></select></label>
+  <label class="ctl" id="lisctl">Listener <select id="lissel"></select></label>
+  <label class="ctl">Order <select id="ordsel" title="Highest reflection order (number of bounces)">
+    <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select></label>
+  <label class="ctl">Time <select id="tsel"><option value="20">20 ms</option><option value="40">40 ms</option><option value="60">60 ms</option><option value="100">100 ms</option><option value="200">200 ms</option></select></label>
+  <label class="ctl">Range <select id="rsel"><option value="30">30 dB</option><option value="40">40 dB</option><option value="50">50 dB</option><option value="60">60 dB</option></select></label>
+</header>
+<div class="tabs simtabs">
+  <button data-stab="etc" class="on">Reflectogram</button>
+  <button data-stab="surf">Surfaces</button>
+  <button data-stab="room">Room &amp; RT60</button>
+</div>
+<main id="simmain">
+  <section id="tab-etc" class="stab">
+    <div class="etcmain">
+      <div id="chart"></div>
+      <div id="chartlegend" class="legendrow"></div>
+      <div id="pathtable"></div>
+    </div>
+    <aside class="etcside">
+      <div id="plan"></div>
+      <div id="pathinfo"></div>
+    </aside>
+  </section>
+  <section id="tab-surf" class="stab" hidden>
+    <div id="maplegend" class="legendrow"></div>
+    <div id="maps"></div>
+  </section>
+  <section id="tab-room" class="stab" hidden>
+    <div id="roomstats"></div>
+  </section>
+</main>
+<footer id="simstatus"></footer>
+<script src="js/geom.js"></script>
+<script src="js/model.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/simapp.js"></script>
+</body>
+</html>
