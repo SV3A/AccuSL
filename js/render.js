@@ -411,6 +411,17 @@
         if (pv.tool === 'angle' && pv.pts.length === 1) o.push(`<g ${FONT}>${drawDim(pv.pts[0], pv.mouse, true, true)}</g>`);
         if (pv.tool === 'angle' && pv.pts.length === 2) o.push(`<g ${FONT}>${drawAngle(pv.pts[0], pv.pts[1], pv.mouse, true, true)}</g>`);
       }
+      if (c.align) {
+        // Alignment guides: dashed line from the point lined up with, a little past the dragged point.
+        for (const g of c.align) {
+          const A_ = T(g.from), B_ = T(g.to);
+          const dir = Math.sign(g.ax === 'x' ? B_.y - A_.y : B_.x - A_.x) || 1;
+          const ext = 14 * dir;
+          const x2 = g.ax === 'x' ? A_.x : B_.x + ext, y2 = g.ax === 'x' ? B_.y + ext : A_.y;
+          o.push(`<line x1="${f(A_.x)}" y1="${f(A_.y)}" x2="${f(x2)}" y2="${f(y2)}" stroke="${COL.sel}" stroke-width="1" stroke-dasharray="4 3"/>`);
+          o.push(`<path d="M${f(A_.x - 3)} ${f(A_.y - 3)}l6 6M${f(A_.x + 3)} ${f(A_.y - 3)}l-6 6" stroke="${COL.sel}" stroke-width="1.3"/>`);
+        }
+      }
       if (c.guide) {
         const q = T(c.guide.p);
         o.push(c.guide.horiz

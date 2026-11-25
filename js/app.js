@@ -20,7 +20,7 @@
     { id: 'select', label: 'Move', key: 'v', icon: ic('<path d="M8 4v18l4.6-4.4 3.4 7.2 3-1.4-3.4-7.1H22z" fill="#fff"/>'),
       hint: 'Click to select, drag to move. Drag empty space to pan, scroll to zoom. Hold Shift while dragging to move straight sideways or up/down. Round handle rotates (Shift: 15° steps). Alt places freely.' },
     { id: 'room', label: 'Room', key: 'w', icon: ic('<path d="M5 6h18v11h-8v6H5z" stroke-width="2"/><rect x="3.5" y="4.5" width="3" height="3" fill="#6557d2" stroke="none"/><rect x="21.5" y="4.5" width="3" height="3" fill="#6557d2" stroke="none"/>'),
-      hint: 'Click to place wall corners. Click the first corner or press Enter to close the room. Shift: 45° steps. Esc cancels.' },
+      hint: 'Click to place wall corners; they line up with earlier corners (dashed guide). Click the first corner or press Enter to close the room. Shift: 45° steps. Alt: no snapping. Esc cancels.' },
     { sep: true },
     { id: 'speaker', label: 'Speaker', key: 's', icon: ic('<rect x="8" y="3.5" width="12" height="21" rx="1.5" fill="#f1efe8"/><circle cx="14" cy="9" r="2.2"/><circle cx="14" cy="17.5" r="4"/>'),
       hint: 'Click to place a speaker. It is aimed at the listener when one exists.' },
@@ -62,6 +62,7 @@
     S.preview = { tool: id, pts: [], mouse: null };
     S.snap = null;
     S.guide = null;
+    S.align = null;
     document.querySelectorAll('.tool').forEach((b) => b.classList.toggle('active', b.dataset.tool === id));
     const t = TOOLS.find((x) => x.id === id);
     $('#hint').textContent = t ? t.hint : '';
@@ -283,6 +284,34 @@
     q[lock] = p[lock];
     return q;
   };
+  // Line a point up with other points: when the cursor is within 8 px of another point's x (or y),
+  // take that exact x (or y). Neighbours win ties. Sets S.align for the dashed guides.
+  // axes: which coordinates may change ('xy', or only 'x' / 'y' when the other one is locked).
+  function alignTo(p, cursor, others, e, axes, neighbours) {
+    S.align = null;
+    if (e.altKey || !others.length) return p;
+    const tol = 8 / S.view.k, out = { x: p.x, y: p.y }, guides = [];
+    for (const ax of ['x', 'y']) {
+      if (!axes.includes(ax)) continue;
+      let best = null, bd = tol;
+      for (const q of others) {
+        const d = Math.abs(q[ax] - cursor[ax]) * (neighbours && neighbours.includes(q) ? 0.6 : 1);
+        if (d < bd) { bd = d; best = q; }
+      }
+      if (best) { out[ax] = best[ax]; guides.push({ from: best, ax }); }
+    }
+    if (guides.length) S.align = guides.map((g) => ({ from: g.from, to: out, ax: g.ax }));
+    return out;
+  }
+  // Snapping for a point being drawn with the Room or Outline tool.
+  function polyDrawSnap(w, e) {
+    const pts = S.preview.pts;
+    let sp = snapPoint(w, S.tool === 'room' ? { noObjects: true, noWalls: true } : {}, e);
+    S.align = null;
+    if (e.shiftKey && pts.length) return { p: constrain45(pts[pts.length - 1], sp.p), kind: 'grid' };
+    if (sp.kind === 'grid' || sp.kind === 'free') sp = { p: alignTo(sp.p, w, pts, e, 'xy', pts.length ? [pts[pts.length - 1], pts[0]] : []), kind: sp.kind };
+    return sp;
+  }
 
   // ------------------------------------------------------------------ hit testing
   const HIT_ORDER = ['listener', 'speaker', 'dim', 'angle', 'trap', 'panel', 'shape', 'box', 'desk', 'rug', 'cloud'];
@@ -416,8 +445,7 @@
 
   function roomClick(e, w) {
     const pv = S.preview;
-    let sp = snapPoint(w, { noObjects: true, noWalls: true }, e);
-    if (e.shiftKey && pv.pts.length) sp = { p: constrain45(pv.pts[pv.pts.length - 1], sp.p), kind: 'grid' };
+    const sp = polyDrawSnap(w, e);
     if (pv.pts.length >= 3 && G.dist(sp.p, pv.pts[0]) * S.view.k < 10) return closePoly();
     const last = pv.pts[pv.pts.length - 1];
     if (last && G.dist(last, sp.p) < 1e-6) return;
@@ -587,24 +615,29 @@
           } else o.yaw = a;
         }
       } else if (d.kind === 'vertex') {
+        const V = p.room.vertices, n = V.length;
+        const others = V.filter((_, j) => j !== d.i), nb = [V[(d.i - 1 + n) % n], V[(d.i + 1) % n]];
         const st = straight(d, w, e);
         if (st) {
           S.snap = null;
-          p.room.vertices[d.i] = snapFree(st.p, st.lock, e);
+          V[d.i] = alignTo(snapFree(st.p, st.lock, e), w, others, e, st.lock === 'y' ? 'x' : 'y', nb);
         } else {
           const sp = snapPoint(w, { excludeVertex: d.i, noWalls: true }, e);
           S.snap = sp.kind === 'anchor' ? sp : null;
-          p.room.vertices[d.i] = { x: sp.p.x, y: sp.p.y };
+          V[d.i] = sp.kind === 'anchor' ? { x: sp.p.x, y: sp.p.y } : alignTo({ x: sp.p.x, y: sp.p.y }, w, others, e, 'xy', nb);
+          if (sp.kind === 'anchor') S.align = null;
         }
       } else if (d.kind === 'svertex') {
         const o = get(d.id);
         const st = straight(d, w, e);
         let q;
-        if (st) { S.snap = null; q = snapFree(st.p, st.lock, e); }
+        const Wp0 = o ? M.footprint(o) : [], n = Wp0.length;
+        const others = Wp0.filter((_, j) => j !== d.i), nb = n ? [Wp0[(d.i - 1 + n) % n], Wp0[(d.i + 1) % n]] : [];
+        if (st) { S.snap = null; q = alignTo(snapFree(st.p, st.lock, e), w, others, e, st.lock === 'y' ? 'x' : 'y', nb); }
         else {
           const sp = snapPoint(w, { exclude: d.id }, e);
           S.snap = sp.kind === 'grid' || sp.kind === 'free' ? null : sp;
-          q = sp.p;
+          q = sp.kind === 'grid' || sp.kind === 'free' ? alignTo(sp.p, w, others, e, 'xy', nb) : (S.align = null, sp.p);
         }
         if (o) { const Wp = M.footprint(o); Wp[d.i] = q; M.setShapeVertices(o, Wp); }
       } else if (d.kind === 'pt') {
@@ -649,8 +682,7 @@
       S.preview.mouse = sp.p;
       req();
     } else if (['room', 'outline', 'shape'].includes(S.tool)) {
-      let sp = snapPoint(w, S.tool === 'room' ? { noObjects: true, noWalls: true } : {}, e);
-      if ((S.tool === 'room' || S.tool === 'outline') && e.shiftKey && S.preview.pts.length) sp = { p: constrain45(S.preview.pts[S.preview.pts.length - 1], sp.p), kind: 'grid' };
+      const sp = S.tool === 'shape' ? snapPoint(w, {}, e) : polyDrawSnap(w, e);
       S.snap = sp.kind === 'grid' || sp.kind === 'free' ? null : sp;
       S.preview.mouse = sp.p;
       req();
@@ -661,6 +693,7 @@
     const d = S.drag;
     S.drag = null;
     S.guide = null;
+    S.align = null;
     if (d && d.kind === 'rect') { finishRect(d); return; }
     S.snap = S.tool === 'select' ? null : S.snap;
     if (d && d.moved && d.kind !== 'pan') commit();
@@ -1469,7 +1502,7 @@
     svg.setAttribute('viewBox', `0 0 ${S.W} ${S.H}`);
     svg.innerHTML = R.scene({
       project: P(), view: S.view, W: S.W, H: S.H, analysis: S.an, sel: S.sel, selVertex: S.selVertex,
-      hover: S.drag ? null : S.hover, hl: S.hl, preview: S.tool === S.preview.tool ? S.preview : null, snap: S.snap, guide: S.guide,
+      hover: S.drag ? null : S.hover, hl: S.hl, preview: S.tool === S.preview.tool ? S.preview : null, snap: S.snap, guide: S.guide, align: S.align,
     });
     if (S.dirty) {
       renderList();
