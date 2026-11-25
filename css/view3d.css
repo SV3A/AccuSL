@@ -36,3 +36,5 @@
 .fpctl input { width: 58px; height: 26px; border: 1px solid #c9c9c9; border-radius: 3px; padding: 0 5px; font: inherit; text-align: right; }
 .fpctl button { height: 26px; padding: 0 9px; border: 1px solid var(--border); border-radius: 4px; background: #fff; cursor: pointer; }
 .fpmatch { color: var(--muted); }
+.fppos { color: #444; }
+.fppos button[hidden] { display: none; }

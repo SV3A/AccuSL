@@ -5,11 +5,12 @@
 // allowed there; the import map in view3d.html resolves 'three'.
 (async function () {
 'use strict';
-let THREE, OrbitControls, CSS2DRenderer, CSS2DObject;
+let THREE, OrbitControls, CSS2DRenderer, CSS2DObject, RoomEnvironment;
 try {
   THREE = await import('three');
   ({ OrbitControls } = await import('three/addons/controls/OrbitControls.js'));
   ({ CSS2DRenderer, CSS2DObject } = await import('three/addons/renderers/CSS2DRenderer.js'));
+  ({ RoomEnvironment } = await import('three/addons/environments/RoomEnvironment.js'));
 } catch (e) {
   const m = document.getElementById('msg3d');
   m.hidden = false;
@@ -40,6 +41,7 @@ const ST = {
   project: null, json: '', view: 'persp', opt: {}, walls: [], ceiling: null, heads: [], first: true,
   // Listener view (first person): eye position, look direction (plan yaw and pitch, degrees), horizontal field of view
   fp: false, eye: null, look: { yaw: 0, pitch: 0 }, hfov: 75, screen: { w: '', dist: '' },
+  dolly: 0, // cm along the listener's facing axis from the seat (negative: towards the rear wall)
 };
 // Eyes relative to the listener's ear position (centre between the ears): forward and up, cm.
 const EYE_FORWARD = 9, EYE_UP = 2.5;
@@ -62,6 +64,9 @@ try {
 renderer.setPixelRatio(window.devicePixelRatio || 1);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// Filmic tone mapping and a soft studio environment for indirect light and reflections.
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.8;
 host.appendChild(renderer.domElement);
 const labels = new CSS2DRenderer();
 labels.domElement.style.position = 'absolute';
@@ -76,7 +81,12 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.12;
 controls.screenSpacePanning = true;
-scene.add(new THREE.HemisphereLight(0xffffff, 0xd9d3c7, 1.6));
+{
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(renderer), 0.04).texture;
+  pmrem.dispose();
+}
+scene.add(new THREE.HemisphereLight(0xffffff, 0xd9d3c7, 0.7));
 const sun = new THREE.DirectionalLight(0xffffff, 1.3);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -428,7 +438,7 @@ function addListener(o, opt) {
   head.position.copy(ear);
   head.castShadow = true;
   root.add(head);
-  ST.heads.push({ ear, r, parts: [head] });
+  ST.heads.push({ id: o.id, ear, r, parts: [head] });
   const n = wdir(G.dir(o.yaw));
   const nose = new THREE.Mesh(new THREE.ConeGeometry(r * 0.35, r * 0.8, 16), mat('#4b43a3'));
   nose.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
@@ -436,7 +446,9 @@ function addListener(o, opt) {
   root.add(nose);
   ST.heads[ST.heads.length - 1].parts.push(nose);
   // Faint stem to the floor for depth
-  root.add(line([W3(o.x, o.y, 0), W3(o.x, o.y, o.z - (o.r || 9))], COL.listener, { dashed: true, opacity: 0.5 }));
+  const stem = line([W3(o.x, o.y, 0), W3(o.x, o.y, o.z - (o.r || 9))], COL.listener, { dashed: true, opacity: 0.5 });
+  root.add(stem);
+  ST.heads[ST.heads.length - 1].parts.push(stem);
   if (opt.names) root.add(label(o.name, W3(o.x, o.y, o.z + (o.r || 9) + 5)));
 }
 
@@ -490,16 +502,40 @@ function listenerObj() {
   const lis = P ? P.objects.filter((o) => o.type === 'listener' && o.visible !== false) : [];
   return lis.find((l) => l.id === (P.settings.pair || {}).l) || lis[0];
 }
-function eyePoint(L) {
-  const F = G.dir(L.yaw);
-  return { x: L.x + F.x * EYE_FORWARD, y: L.y + F.y * EYE_FORWARD, z: L.z + EYE_UP };
+function eyePoint(L, dolly) {
+  const F = G.dir(L.yaw), f = EYE_FORWARD + (dolly === undefined ? ST.dolly : dolly);
+  return { x: L.x + F.x * f, y: L.y + F.y * f, z: L.z + EYE_UP };
+}
+// Move the eye along the listener's facing axis, stopping 15 cm short of any wall.
+function moveEye(dcm) {
+  const L = listenerObj();
+  if (!L) return;
+  const V = ST.project.room.vertices;
+  const ok = (d) => {
+    const e = eyePoint(L, d);
+    if (!G.pointInPoly(e, V)) return false;
+    for (let i = 0; i < V.length; i++) if (G.distSeg(e, V[i], V[(i + 1) % V.length]) < 15) return false;
+    return true;
+  };
+  let d = ST.dolly + dcm;
+  const step = Math.sign(dcm) || 1;
+  while (!ok(d) && Math.abs(d - ST.dolly) > 0.5) d -= step * 0.5;
+  if (ok(d)) ST.dolly = d;
+  placeEye();
+}
+function showDolly() {
+  const el = $('#fppos');
+  if (!el) return;
+  const d = Math.round(ST.dolly);
+  el.textContent = d === 0 ? 'at the listening position' : `${Math.abs(d)} cm ${d < 0 ? 'behind' : 'in front of'} the listening position`;
+  $('#fpseat').hidden = d === 0;
 }
 function setFirstPerson(on) {
   ST.fp = on;
   controls.enabled = !on;
   $('#fpctl').hidden = !on;
   $('#help3d').textContent = on
-    ? 'Drag to look around · scroll to change the field of view · double-click to look at the speakers'
+    ? 'Drag to look around · scroll (or ↑ ↓) to move towards the rear wall and back · ← → to turn · pinch or Ctrl+scroll for the field of view · double-click to look at the speakers'
     : 'Drag to orbit · right-drag or Shift-drag to pan · scroll to zoom';
   renderer.domElement.style.cursor = on ? 'grab' : '';
 }
@@ -527,6 +563,7 @@ function placeEye() {
   camera.fov = vfovFromH(ST.hfov);
   camera.updateProjectionMatrix();
   controls.target.copy(camera.position).add(dir); // so orbiting resumes sensibly after leaving this view
+  showDolly();
   const f = $('#hfov');
   if (f && document.activeElement !== f) f.value = Math.round(ST.hfov);
 }
@@ -553,13 +590,32 @@ function placeEye() {
   el.addEventListener('wheel', (e) => {
     if (!ST.fp) return;
     e.preventDefault();
-    ST.hfov = Math.max(15, Math.min(140, ST.hfov * Math.exp(e.deltaY * 0.001)));
-    placeEye();
-    saveOpts();
+    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    if (e.ctrlKey) {
+      // Pinch on a trackpad (or Ctrl + wheel): field of view
+      ST.hfov = Math.max(15, Math.min(140, ST.hfov * Math.exp(dy * 0.004)));
+      placeEye();
+      saveOpts();
+      return;
+    }
+    // Wheel: move backwards (towards the rear wall) or forwards along the listening axis
+    moveEye(-dy * (e.shiftKey ? 0.2 : 0.05));
   }, { passive: false });
+  window.addEventListener('keydown', (e) => {
+    const t = e.target;
+    if (!ST.fp || (t && t.matches && t.matches('input, select, textarea')) || e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key.toLowerCase(), step = e.shiftKey ? 20 : 5, turn = e.shiftKey ? 10 : 3;
+    if (k === 'arrowup' || k === 'w') moveEye(step);
+    else if (k === 'arrowdown' || k === 's') moveEye(-step);
+    else if (k === 'arrowleft' || k === 'a') { ST.look.yaw += turn; placeEye(); }
+    else if (k === 'arrowright' || k === 'd') { ST.look.yaw -= turn; placeEye(); }
+    else return;
+    e.preventDefault();
+  });
   el.addEventListener('dblclick', () => { if (ST.fp) { aimAtSpeakers(); placeEye(); } });
 }
 $('#hfov').value = Math.round(ST.hfov);
+$('#fpseat').addEventListener('click', () => { ST.dolly = 0; placeEye(); });
 $('#scrw').value = ST.screen.w;
 $('#scrd').value = ST.screen.dist;
 $('#hfov').addEventListener('change', (e) => {
@@ -608,9 +664,16 @@ function render() {
   // Cut-away: hide walls between the camera and the room; hide the ceiling when looking from above.
   const H = ST.project ? ST.project.room.height * K : 0;
   for (const w of ST.walls) { const v = !(ST.opt.cutaway && tmp.copy(camera.position).sub(w.mid).dot(w.out) > 0); for (const m of w.meshes) m.visible = v; }
-  if (ST.ceiling) ST.ceiling.visible = ST.opt.ceiling && !(ST.opt.cutaway && camera.position.y > H);
+  if (ST.ceiling) {
+    // Inside the room (listener view) the ceiling is always there and solid.
+    ST.ceiling.visible = ST.fp || (ST.opt.ceiling && !(ST.opt.cutaway && camera.position.y > H));
+    ST.ceiling.material.opacity = ST.fp ? 1 : 0.55;
+    ST.ceiling.material.depthWrite = ST.fp;
+  }
   // Hide a listener's head when the camera is inside or right at it (listener view).
-  for (const h of ST.heads) { const show = camera.position.distanceTo(h.ear) > h.r * 3; for (const m of h.parts) m.visible = show; }
+  // Hide the listener you are seeing from (listener view), and any head the camera is inside.
+  const me = ST.fp ? listenerObj() : null;
+  for (const h of ST.heads) { const show = !(me && me.id === h.id) && camera.position.distanceTo(h.ear) > h.r * 3; for (const m of h.parts) m.visible = show; }
   renderer.render(scene, camera);
   labels.render(scene, camera);
 }
