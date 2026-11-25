@@ -23,6 +23,10 @@
     <button data-view="side" title="From the side">Side</button>
     <button data-view="ear" title="From the listening position, looking where the listener faces">Listener</button>
   </span>
+  <span class="fpctl" id="fpctl" hidden>
+    <label title="Horizontal field of view of the 3D window">Field of view <input type="number" id="hfov" min="15" max="140" step="1">°</label>
+    <span class="fpmatch" title="To compare with the real room, make the window cover the same angle of your vision: enter how wide the 3D window is on your screen and how far your eyes are from the screen.">Match screen: window <input type="number" id="scrw" min="1" step="0.5" placeholder="cm"> cm wide, eyes <input type="number" id="scrd" min="1" step="1" placeholder="cm"> cm away <button id="scrapply">Apply</button></span>
+  </span>
   <span class="toggles" id="toggles"></span>
 </header>
 <main id="stage3d">

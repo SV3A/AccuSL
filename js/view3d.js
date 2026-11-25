@@ -36,10 +36,19 @@ const OPTS = [
 ];
 
 // ------------------------------------------------------------------ settings
-const ST = { project: null, json: '', view: 'persp', opt: {}, walls: [], ceiling: null, heads: [], first: true };
+const ST = {
+  project: null, json: '', view: 'persp', opt: {}, walls: [], ceiling: null, heads: [], first: true,
+  // Listener view (first person): eye position, look direction (plan yaw and pitch, degrees), horizontal field of view
+  fp: false, eye: null, look: { yaw: 0, pitch: 0 }, hfov: 75, screen: { w: '', dist: '' },
+};
+// Eyes relative to the listener's ear position (centre between the ears): forward and up, cm.
+const EYE_FORWARD = 9, EYE_UP = 2.5;
 for (const [k, , d] of OPTS) ST.opt[k] = d;
-try { const s = JSON.parse(localStorage.getItem(V3_KEY)); if (s) { Object.assign(ST.opt, s.opt || {}); ST.view = s.view || ST.view; } } catch (e) { /* none */ }
-const saveOpts = () => { try { localStorage.setItem(V3_KEY, JSON.stringify({ opt: ST.opt, view: ST.view })); } catch (e) { /* storage unavailable */ } };
+try {
+  const s = JSON.parse(localStorage.getItem(V3_KEY));
+  if (s) { Object.assign(ST.opt, s.opt || {}); ST.view = s.view || ST.view; if (s.hfov) ST.hfov = s.hfov; if (s.screen) ST.screen = s.screen; }
+} catch (e) { /* none */ }
+const saveOpts = () => { try { localStorage.setItem(V3_KEY, JSON.stringify({ opt: ST.opt, view: ST.view, hfov: ST.hfov, screen: ST.screen })); } catch (e) { /* storage unavailable */ } };
 
 // ------------------------------------------------------------------ renderer
 const host = $('#gl');
@@ -265,6 +274,7 @@ function build() {
   sc.updateProjectionMatrix();
 
   if (ST.first) { ST.first = false; setView(ST.view); }
+  else if (ST.fp) placeEye(); // the listener may have moved
 }
 
 // The recess of a window or door: reveals, sill and head, and the glass or door leaf at the back.
@@ -444,7 +454,9 @@ function setView(v) {
   ST.view = v;
   document.querySelectorAll('#views button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
   const { bb, H, L, c, span, F } = frame();
-  const fov = v === 'ear' ? 70 : 45;
+  setFirstPerson(v === 'ear' && !!L);
+  if (ST.fp) { aimAtSpeakers(); placeEye(); saveOpts(); return; }
+  const fov = 45;
   camera.fov = fov;
   camera.updateProjectionMatrix();
   const dist = (span * 1.15) / (2 * Math.tan((fov * Math.PI) / 360));
@@ -459,11 +471,6 @@ function setView(v) {
     const t = W3(c.x, c.y, eyeZ);
     controls.target.copy(t);
     camera.position.copy(t).add(wdir(d).multiplyScalar(dist * K));
-  } else if (v === 'ear' && L) {
-    const ear = W3(L.x, L.y, L.z);
-    const n = wdir(F);
-    camera.position.copy(ear).addScaledVector(n, -0.02);
-    controls.target.copy(ear).addScaledVector(n, 1.0);
   } else {
     // Overview: from behind and to the left of the listener's facing direction, above the room.
     const back = G.rot({ x: -F.x, y: -F.y }, -35);
@@ -473,6 +480,101 @@ function setView(v) {
   controls.update();
   saveOpts();
 }
+
+// ------------------------------------------------------------------ listener view (first person)
+// The camera sits at the listener's eyes and turns in place: drag to look around, scroll to change the
+// field of view, double-click to look at the speakers again.
+const vfovFromH = (h) => (2 * Math.atan(Math.tan((h * Math.PI) / 360) / camera.aspect) * 180) / Math.PI;
+function listenerObj() {
+  const P = ST.project;
+  const lis = P ? P.objects.filter((o) => o.type === 'listener' && o.visible !== false) : [];
+  return lis.find((l) => l.id === (P.settings.pair || {}).l) || lis[0];
+}
+function eyePoint(L) {
+  const F = G.dir(L.yaw);
+  return { x: L.x + F.x * EYE_FORWARD, y: L.y + F.y * EYE_FORWARD, z: L.z + EYE_UP };
+}
+function setFirstPerson(on) {
+  ST.fp = on;
+  controls.enabled = !on;
+  $('#fpctl').hidden = !on;
+  $('#help3d').textContent = on
+    ? 'Drag to look around · scroll to change the field of view · double-click to look at the speakers'
+    : 'Drag to orbit · right-drag or Shift-drag to pan · scroll to zoom';
+  renderer.domElement.style.cursor = on ? 'grab' : '';
+}
+// Look at the midpoint between the speakers' acoustic centres (or straight ahead without speakers).
+function aimAtSpeakers() {
+  const L = listenerObj();
+  if (!L) return;
+  const e = eyePoint(L);
+  const spk = ST.project.objects.filter((o) => o.type === 'speaker' && o.visible !== false).map(M.source);
+  if (spk.length) {
+    const m = spk.reduce((a, p) => ({ x: a.x + p.x / spk.length, y: a.y + p.y / spk.length, z: a.z + p.z / spk.length }), { x: 0, y: 0, z: 0 });
+    const dx = m.x - e.x, dy = m.y - e.y, dz = m.z - e.z;
+    ST.look = { yaw: (Math.atan2(dy, dx) * 180) / Math.PI, pitch: (Math.atan2(dz, Math.hypot(dx, dy)) * 180) / Math.PI };
+  } else ST.look = { yaw: L.yaw, pitch: 0 };
+}
+function placeEye() {
+  const L = listenerObj();
+  if (!L) return;
+  const e = eyePoint(L);
+  camera.position.copy(W3(e.x, e.y, e.z));
+  const y = (ST.look.yaw * Math.PI) / 180, p = (ST.look.pitch * Math.PI) / 180;
+  const dir = new THREE.Vector3(Math.cos(p) * Math.cos(y), Math.sin(p), -Math.cos(p) * Math.sin(y));
+  camera.up.set(0, 1, 0);
+  camera.lookAt(camera.position.clone().add(dir));
+  camera.fov = vfovFromH(ST.hfov);
+  camera.updateProjectionMatrix();
+  controls.target.copy(camera.position).add(dir); // so orbiting resumes sensibly after leaving this view
+  const f = $('#hfov');
+  if (f && document.activeElement !== f) f.value = Math.round(ST.hfov);
+}
+{
+  const el = renderer.domElement;
+  let drag = null;
+  el.addEventListener('pointerdown', (e) => {
+    if (!ST.fp) return;
+    drag = { x: e.clientX, y: e.clientY, yaw: ST.look.yaw, pitch: ST.look.pitch };
+    try { el.setPointerCapture(e.pointerId); } catch (err) { /* synthetic events */ }
+    el.style.cursor = 'grabbing';
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!ST.fp || !drag) return;
+    // Drag the scene: one window width of movement turns the view by the horizontal field of view.
+    const r = el.getBoundingClientRect();
+    ST.look.yaw = drag.yaw + ((e.clientX - drag.x) / r.width) * ST.hfov;
+    ST.look.pitch = Math.max(-85, Math.min(85, drag.pitch + ((e.clientY - drag.y) / r.height) * vfovFromH(ST.hfov)));
+    placeEye();
+  });
+  const end = () => { if (drag) { drag = null; el.style.cursor = ST.fp ? 'grab' : ''; } };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+  el.addEventListener('wheel', (e) => {
+    if (!ST.fp) return;
+    e.preventDefault();
+    ST.hfov = Math.max(15, Math.min(140, ST.hfov * Math.exp(e.deltaY * 0.001)));
+    placeEye();
+    saveOpts();
+  }, { passive: false });
+  el.addEventListener('dblclick', () => { if (ST.fp) { aimAtSpeakers(); placeEye(); } });
+}
+$('#hfov').value = Math.round(ST.hfov);
+$('#scrw').value = ST.screen.w;
+$('#scrd').value = ST.screen.dist;
+$('#hfov').addEventListener('change', (e) => {
+  const v = parseFloat(e.target.value);
+  if (v > 0) { ST.hfov = Math.max(15, Math.min(140, v)); placeEye(); saveOpts(); }
+});
+// Match the screen: the 3D window should cover the same angle of your vision as the room would.
+$('#scrapply').addEventListener('click', () => {
+  const w = parseFloat($('#scrw').value), d = parseFloat($('#scrd').value);
+  if (!(w > 0 && d > 0)) return;
+  ST.screen = { w, dist: d };
+  ST.hfov = (2 * Math.atan(w / (2 * d)) * 180) / Math.PI;
+  placeEye();
+  saveOpts();
+});
 
 // ------------------------------------------------------------------ UI
 $('#toggles').innerHTML = OPTS.map(([k, l]) => `<label><input type="checkbox" data-opt="${k}"${ST.opt[k] ? ' checked' : ''}>${l}</label>`).join('');
@@ -495,13 +597,14 @@ function resize() {
   labels.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  if (ST.fp) placeEye(); // keep the horizontal field of view when the window changes shape
 }
 new ResizeObserver(resize).observe($('#stage3d'));
 resize();
 
 const tmp = new THREE.Vector3();
 function render() {
-  controls.update();
+  if (!ST.fp) controls.update();
   // Cut-away: hide walls between the camera and the room; hide the ceiling when looking from above.
   const H = ST.project ? ST.project.room.height * K : 0;
   for (const w of ST.walls) { const v = !(ST.opt.cutaway && tmp.copy(camera.position).sub(w.mid).dot(w.out) > 0); for (const m of w.meshes) m.visible = v; }
