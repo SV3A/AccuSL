@@ -26,6 +26,7 @@
     carpet: { name: 'Carpet on concrete', a: [0.02, 0.06, 0.14, 0.37, 0.60, 0.65, 0.65] },
     acoustictile: { name: 'Suspended acoustic tiles', a: [0.50, 0.70, 0.60, 0.70, 0.70, 0.50, 0.50] },
   };
+  SIM.DESK_TOP = 4; // cm, thickness of a desk top as an obstacle
   SIM.DESK = [0.10, 0.07, 0.06, 0.06, 0.06, 0.06, 0.06]; // desk top (wood / laminate)
   // Porous absorber (mineral wool or foam) directly on a hard surface, by thickness in cm.
   const POROUS = [
@@ -38,7 +39,7 @@
   // Air absorption at 20 °C, 50 % RH, dB per metre.
   SIM.AIR = [0.0004, 0.0013, 0.0027, 0.0047, 0.0099, 0.0297, 0.105];
 
-  SIM.DEFAULTS = { order: 3, band: 4, spk: 'both', tmax: 60, range: 40, mats: { wall: {}, wallDefault: 'drywall', floor: 'woodfloor', ceiling: 'drywall' } };
+  SIM.DEFAULTS = { diffraction: true, order: 3, band: 4, spk: 'both', tmax: 60, range: 40, mats: { wall: {}, wallDefault: 'drywall', floor: 'woodfloor', ceiling: 'drywall' } };
 
   const lerp = (a, b, t) => a + (b - a) * t;
   const interp = (pts, x) => {
@@ -121,14 +122,95 @@
     const desks = empty ? [] : P.objects.filter((o) => o.type === 'desk' && vis(o) && !o.absorber);
     for (const o of desks) planes.push({ kind: 'desk', o, name: o.name + ' top', z: o.z + o.h, poly: M.footprint(o) });
     for (const pl of planes) pl.alpha = SIM.materialOf(sim, pl).a;
-    const occluders = planes.filter((pl) => pl.kind === 'desk').map((pl) => ({ plane: pl, poly: pl.poly, z0: pl.o.z, z1: pl.z }));
+    // A desk is a table: only its top blocks sound (legs are ignored), so there is open air below it.
+    const occluders = planes.filter((pl) => pl.kind === 'desk').map((pl) => ({ plane: pl, poly: pl.poly, z0: Math.max(pl.o.z, pl.z - SIM.DESK_TOP), z1: pl.z }));
     const absorbers = empty ? [] : P.objects
       .filter((o) => o.absorber && vis(o) && M.isSolid(o) && o.type !== 'speaker' && o.type !== 'listener')
       .map((o) => {
         const alpha = SIM.absorberAlpha(o);
         return { o, poly: M.footprint(o), z0: o.z, z1: o.z + o.h, alpha, tdb: alpha.map((a) => 5 * Math.log10(Math.max(1e-6, 1 - a))) };
       });
-    return { P, room, V, H, n, N, planes, occluders, absorbers, empty };
+    const sc = { P, room, V, H, n, N, planes, occluders, absorbers, empty, diffraction: !!(sim && sim.diffraction), edges: [] };
+    if (sc.diffraction) sc.edges = SIM.edges(sc);
+    return sc;
+  };
+
+  // ------------------------------------------------------------------ edge diffraction
+  // Edges sound can bend around: every edge of a desk block, and the vertical edge at each
+  // inside-out (reflex) corner of the room, such as the corner of a niche.
+  SIM.edges = (sc) => {
+    const out = [];
+    for (const oc of sc.occluders) {
+      const fp = oc.poly, nm = oc.plane.o.name;
+      // Slightly shrunk copy used to test whether a leg that touches the edge passes through the block itself.
+      const c = fp.reduce((a, p) => ({ x: a.x + p.x / fp.length, y: a.y + p.y / fp.length }), { x: 0, y: 0 });
+      oc.inset = { poly: fp.map((p) => { const d = G.dist(p, c) || 1; return G.add(c, G.mul(G.sub(p, c), Math.max(0, 1 - 0.5 / d))); }), z0: oc.z0 + 0.5, z1: oc.z1 - 0.5 };
+      for (let i = 0; i < fp.length; i++) {
+        const a = fp[i], b = fp[(i + 1) % fp.length];
+        out.push({ a: { x: a.x, y: a.y, z: oc.z1 }, b: { x: b.x, y: b.y, z: oc.z1 }, owner: oc, name: nm + ' top, upper edge' });
+        if (oc.z0 > 1) out.push({ a: { x: a.x, y: a.y, z: oc.z0 }, b: { x: b.x, y: b.y, z: oc.z0 }, owner: oc, name: nm + ' top, lower edge' });
+        out.push({ a: { x: a.x, y: a.y, z: oc.z0 }, b: { x: a.x, y: a.y, z: oc.z1 }, owner: oc, name: nm + ' top, corner' });
+      }
+    }
+    const { V, N, n, H } = sc;
+    const ccw = G.area(V) > 0;
+    for (let i = 0; i < n; i++) {
+      const a = V[(i - 1 + n) % n], b = V[i], c = V[(i + 1) % n];
+      const turn = G.cross(G.sub(b, a), G.sub(c, b));
+      if (ccw ? turn >= 0 : turn <= 0) continue; // convex corner: nothing to bend around
+      const inward = G.norm(G.add(N[(i - 1 + n) % n], N[i]));
+      const p = G.add(b, G.mul(inward, 0.3));
+      out.push({ a: { x: p.x, y: p.y, z: 0 }, b: { x: p.x, y: p.y, z: H }, owner: null, name: 'Corner ' + M.wallName(sc.room, (i - 1 + n) % n) + ' / ' + M.wallName(sc.room, i) });
+    }
+    return out;
+  };
+  // Loss for sound bent around one edge, per band (ISO 9613-2 barrier term, single diffraction):
+  // Dz = 10·log10(3 + 20·δ/λ) dB, at most 20 dB, where δ is the detour compared with the straight line.
+  SIM.diffractionLoss = (delta) => SIM.BANDS.map((f) => Math.min(20, 10 * Math.log10(3 + (20 * delta) / (SIM.C / f))));
+
+  const lerp3 = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
+  // Shortest path A -> P -> B with P on segment E (the length is convex in P, so golden-section search).
+  const viaEdge = (A, B, E) => {
+    const f = (t) => { const P = lerp3(E.a, E.b, t); return G.dist3(A, P) + G.dist3(P, B); };
+    const g = 0.6180339887;
+    let lo = 0, hi = 1, x1 = hi - g, x2 = g, f1 = f(x1), f2 = f(x2);
+    for (let i = 0; i < 32; i++) {
+      if (f1 < f2) { hi = x2; x2 = x1; f2 = f1; x1 = hi - g * (hi - lo); f1 = f(x1); }
+      else { lo = x1; x1 = x2; f1 = f2; x2 = lo + g * (hi - lo); f2 = f(x2); }
+    }
+    const t = (lo + hi) / 2;
+    return { P: lerp3(E.a, E.b, t), len: f(t) };
+  };
+  // Like legBlocked, but the block that owns the edge is tested with its shrunk copy,
+  // so a leg that only touches the edge is not counted as passing through it.
+  const legBlockedEdge = (A, B, endA, endB, sc, owner) => {
+    const { V, n } = sc;
+    for (let j = 0; j < n; j++) {
+      if ((endA && endA.kind === 'wall' && endA.i === j) || (endB && endB.kind === 'wall' && endB.i === j)) continue;
+      const h = G.segSeg(A, B, V[j], V[(j + 1) % n]);
+      if (h && h.t > 1e-6 && h.t < 1 - 1e-6 && h.u >= -1e-9 && h.u <= 1 + 1e-9) return true;
+    }
+    for (const oc of sc.occluders) {
+      if (oc.plane === endA || oc.plane === endB) continue;
+      const q = oc === owner ? oc.inset : oc;
+      if (G.segHitsPrism(A, B, q.poly, q.z0, q.z1)) return true;
+    }
+    return false;
+  };
+  // Best single-edge detour for a blocked leg A -> B, or null.
+  SIM.diffractLeg = (A, B, endA, endB, sc) => {
+    const straight = G.dist3(A, B);
+    let best = null;
+    for (const E of sc.edges) {
+      const v = viaEdge(A, B, E);
+      if (best && v.len >= best.len) continue;
+      if (legBlockedEdge(A, v.P, endA, null, sc, E.owner) || legBlockedEdge(v.P, B, null, endB, sc, E.owner)) continue;
+      best = { P: v.P, len: v.len, edge: E };
+    }
+    if (!best) return null;
+    best.delta = Math.max(0, best.len - straight);
+    best.dz = SIM.diffractionLoss(best.delta);
+    return best;
   };
 
   const front = (p, pl, H) => {
@@ -227,13 +309,27 @@
         pts.push(S);
         pts.reverse(); pls.reverse(); // pts: S, Q1..Qk, L; pls[j] is the plane at pts[j+1]
         const crossed = [];
+        let diff = null; // at most one leg bent around an edge
         for (let j = 0; j < pts.length - 1; j++) {
           const endA = j > 0 ? pls[j - 1] : null, endB = j < pls.length ? pls[j] : null;
-          if (legBlocked(pts[j], pts[j + 1], endA, endB, sc)) { ok = false; break; }
-          for (const ab of sc.absorbers) if (G.segHitsPrism(pts[j], pts[j + 1], ab.poly, ab.z0, ab.z1)) crossed.push(ab);
+          let legs = [[pts[j], pts[j + 1]]];
+          if (legBlocked(pts[j], pts[j + 1], endA, endB, sc)) {
+            if (!sc.diffraction || diff) { ok = false; break; }
+            const d = SIM.diffractLeg(pts[j], pts[j + 1], endA, endB, sc);
+            if (!d) { ok = false; break; }
+            diff = Object.assign(d, { leg: j });
+            legs = [[pts[j], d.P], [d.P, pts[j + 1]]];
+          }
+          for (const [a, b] of legs) for (const ab of sc.absorbers) if (G.segHitsPrism(a, b, ab.poly, ab.z0, ab.z1)) crossed.push(ab);
         }
         if (!ok) continue;
-        const len = G.dist3(img.p, L);
+        let len = G.dist3(img.p, L);
+        if (diff) {
+          // Insert the edge as a pseudo-surface on the route.
+          pts.splice(diff.leg + 1, 0, diff.P);
+          pls.splice(diff.leg, 0, { kind: 'edge', name: diff.edge.name, alpha: SIM.BANDS.map(() => 0), dz: diff.dz });
+          len += diff.delta;
+        }
         const v = { x: pts[1].x - S.x, y: pts[1].y - S.y, z: pts[1].z - S.z };
         const dbs = [], dirRel = [];
         let eAll = 0;
@@ -243,12 +339,13 @@
           let d = dv - 20 * Math.log10(len / 100) - SIM.AIR[b] * len / 100;
           for (const pl of pls) d += 10 * Math.log10(Math.max(1e-6, 1 - pl.alpha[b]));
           for (const ab of crossed) d += ab.tdb[b];
+          if (diff) d -= diff.dz[b];
           d -= ref[b];
           dbs.push(d);
           eAll += Math.pow(10, d / 10);
         }
         out.push({
-          spk: s, si, order: img.order, pts, planes: pls, crossed: crossed.map((c) => c.o),
+          spk: s, si, order: img.order, pts, planes: pls, crossed: crossed.map((c) => c.o), diffracted: !!diff, diffDelta: diff ? diff.delta : 0,
           len, direct, delay: ((len - direct) / SIM.C) * 1000, offAxis: SIM.offAxis(s, v), db: dbs, dirRel, dbAll: db(eAll / NB),
         });
       }
@@ -267,14 +364,14 @@
     format: 'roomplanner.sim-paths.v1',
     note: 'Levels in dB re the direct sound of the same speaker. dir_rel_db is the speaker directivity part of db (leaving direction vs. direction to the ear); db - dir_rel_db is the purely geometric level.',
     project: P,
-    settings: { order: sim.order, tmax: sim.tmax, empty: !!sim.empty, mats: sim.mats, listener: L.id },
+    settings: { order: sim.order, tmax: sim.tmax, empty: !!sim.empty, diffraction: !!sim.diffraction, mats: sim.mats, listener: L.id },
     bands: SIM.BANDS,
     air_db_per_m: SIM.AIR,
     materials: Object.fromEntries(Object.entries(SIM.MATERIALS).map(([k, m]) => [k, m.a])),
     surfaces: sc.planes.map((p) => ({ kind: p.kind, wall: p.kind === 'wall' ? p.i : null, name: p.name, alpha: p.alpha })),
     paths: res.paths.map((p) => ({
       speaker: p.spk.name, speaker_id: p.spk.id, order: p.order,
-      route: p.planes.map((q) => q.name), surfaces: p.planes.map((q) => (q.kind === 'wall' ? 'wall' + q.i : q.kind)),
+      route: p.planes.map((q) => q.name), surfaces: p.planes.map((q) => (q.kind === 'wall' ? 'wall' + q.i : q.kind)), diffracted: p.diffracted,
       points_cm: p.pts.map((q) => [+q.x.toFixed(2), +q.y.toFixed(2), +q.z.toFixed(2)]),
       delay_ms: +p.delay.toFixed(4), length_cm: +p.len.toFixed(3), direct_cm: +p.direct.toFixed(3),
       db: p.db.map((x) => +x.toFixed(3)), dir_rel_db: p.dirRel.map((x) => +x.toFixed(3)),
@@ -291,15 +388,28 @@
     const level = (Q, nrm, plane) => {
       let e = 0;
       for (const { s, S, dir } of srcs) {
-        const v = { x: Q.x - S.x, y: Q.y - S.y, z: Q.z - S.z };
-        const r = Math.hypot(v.x, v.y, v.z);
-        if (r < 1) continue;
-        const cosI = Math.abs(v.x * nrm.x + v.y * nrm.y + v.z * nrm.z) / r;
-        if (!front(S, plane, sc.H)) continue;
-        if (legBlocked(S, Q, null, plane, sc)) continue;
+        if (G.dist3(S, Q) < 1) continue;
+        let v, r, arrive, dz = null;
+        if (front(S, plane, sc.H) && !legBlocked(S, Q, null, plane, sc)) {
+          v = { x: Q.x - S.x, y: Q.y - S.y, z: Q.z - S.z };
+          r = Math.hypot(v.x, v.y, v.z);
+          arrive = v;
+        } else {
+          // In the shadow: with diffraction on, take the shortest way round an edge.
+          if (!sc.diffraction) continue;
+          const d = SIM.diffractLeg(S, Q, null, plane, sc);
+          if (!d || !front(d.P, plane, sc.H)) continue;
+          v = { x: d.P.x - S.x, y: d.P.y - S.y, z: d.P.z - S.z };
+          arrive = { x: Q.x - d.P.x, y: Q.y - d.P.y, z: Q.z - d.P.z };
+          r = d.len;
+          dz = d.dz;
+        }
+        const ra = Math.hypot(arrive.x, arrive.y, arrive.z) || 1;
+        const cosI = Math.abs(arrive.x * nrm.x + arrive.y * nrm.y + arrive.z * nrm.z) / ra;
+        const lb = (k) => SIM.dirDb(dir, s, v, k) - SIM.AIR[k] * r / 100 - (dz ? dz[k] : 0);
         let eb = 0;
-        if (b < 0) { for (let k = 0; k < NB; k++) eb += Math.pow(10, (SIM.dirDb(dir, s, v, k) - SIM.AIR[k] * r / 100) / 10); eb /= NB; }
-        else eb = Math.pow(10, (SIM.dirDb(dir, s, v, b) - SIM.AIR[b] * r / 100) / 10);
+        if (b < 0) { for (let k = 0; k < NB; k++) eb += Math.pow(10, lb(k) / 10); eb /= NB; }
+        else eb = Math.pow(10, lb(b) / 10);
         e += (eb * cosI) / Math.pow(r / 100, 2);
       }
       return e;

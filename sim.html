@@ -10,12 +10,13 @@
 <body>
 <header id="simbar">
   <div class="simtitle">Simulation <span id="srcinfo"></span></div>
-  <label class="ctl">Band <span id="bands" class="seg"></span></label>
+  <label class="ctl">Band [Hz]<span id="bands" class="seg"></span></label>
   <label class="ctl">Speaker <select id="spksel"></select></label>
   <label class="ctl" id="lisctl">Listener <select id="lissel"></select></label>
   <label class="ctl">Order <select id="ordsel" title="Highest reflection order (number of bounces)">
     <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select></label>
   <label class="ctl">Time <select id="tsel"><option value="20">20 ms</option><option value="40">40 ms</option><option value="60">60 ms</option><option value="100">100 ms</option><option value="200">200 ms</option></select></label>
+  <label class="ctl" title="Let sound bend round desk edges and room corners into their shadows (single-edge diffraction, ISO 9613-2 barrier formula)"><input type="checkbox" id="diffchk">Diffraction</label>
   <label class="ctl" title="Leave out desks and absorbers: walls, floor and ceiling only (for comparing with other tools)"><input type="checkbox" id="emptychk">Empty room</label>
   <button class="act" id="exportbtn" title="Download all paths as JSON (for tools/pra_check.py)">Export paths</button>
   <label class="ctl">Range <select id="rsel"><option value="30">30 dB</option><option value="40">40 dB</option><option value="50">50 dB</option><option value="60">60 dB</option></select></label>

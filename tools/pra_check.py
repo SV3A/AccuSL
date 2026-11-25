@@ -218,6 +218,10 @@ def pra_paths(scene: Scene, order: int, tmax_ms: float) -> list[Path]:
 # ---------------------------------------------------------------------------- comparison
 def compare(paths: list[Path], export: dict, tmax_ms: float) -> int:
     sim = [p for p in export["paths"] if p["delay_ms"] <= tmax_ms + 1e-6]
+    diffracted = [p for p in sim if p.get("diffracted")]
+    sim = [p for p in sim if not p.get("diffracted")]
+    if diffracted:
+        print(f"\nLeaving out {len(diffracted)} planner paths bent round an edge (diffraction); pyroomacoustics has no diffraction.")
     if not export["settings"].get("empty"):
         print("\nNote: the export was made without 'Empty room', so the planner's paths include desks and absorbers;"
               "\n      paths changed or blocked by them will show up as differences.\n")

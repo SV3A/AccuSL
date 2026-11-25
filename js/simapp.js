@@ -31,7 +31,7 @@
   }
   function saveSim() { try { localStorage.setItem(SIM_KEY, JSON.stringify(ST.sim)); } catch (e) { /* storage unavailable */ } }
 
-  const pathKey = (p) => p.si + ':' + p.planes.map((pl) => pl.kind + (pl.kind === 'wall' ? pl.i : pl.kind === 'desk' ? pl.o.id : '')).join('>');
+  const pathKey = (p) => p.si + ':' + p.planes.map((pl) => pl.kind + (pl.kind === 'wall' ? pl.i : pl.kind === 'desk' ? pl.o.id : pl.kind === 'edge' ? pl.name : '')).join('>');
   const bandIdx = () => ST.sim.band;           // 0..6, or 7 = all bands
   const lvl = (p) => (bandIdx() >= NB ? p.dbAll : p.db[bandIdx()]);
   const bandName = () => (bandIdx() >= NB ? 'all bands' : SIM.BAND_LABELS[bandIdx()] + ' Hz');
@@ -100,6 +100,7 @@
     $('#tsel').value = String(ST.sim.tmax);
     $('#rsel').value = String(ST.sim.range);
     $('#emptychk').checked = !!ST.sim.empty;
+    $('#diffchk').checked = !!ST.sim.diffraction;
   }
   function syncControls() {
     document.querySelectorAll('#bands button').forEach((b) => b.classList.toggle('on', +b.dataset.band === bandIdx()));
@@ -122,6 +123,7 @@
   $('#lissel').addEventListener('change', (e) => { ST.sim.lis = e.target.value; saveSim(); compute(); });
   $('#ordsel').addEventListener('change', (e) => { ST.sim.order = +e.target.value; saveSim(); compute(); });
   $('#tsel').addEventListener('change', (e) => { ST.sim.tmax = +e.target.value; saveSim(); compute(); });
+  $('#diffchk').addEventListener('change', (e) => { ST.sim.diffraction = e.target.checked; saveSim(); compute(); });
   $('#emptychk').addEventListener('change', (e) => { ST.sim.empty = e.target.checked; saveSim(); compute(); });
   $('#exportbtn').addEventListener('click', () => {
     const L0 = ST.project && listener();
@@ -130,7 +132,7 @@
     const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = (ST.project.name || 'room').replace(/[^\w-]+/g, '-').toLowerCase() + '-sim-paths' + (ST.sim.empty ? '-empty' : '') + '.json';
+    a.download = (ST.project.name || 'room').replace(/[^\w-]+/g, '-').toLowerCase() + '-sim-paths' + (ST.sim.empty ? '-empty' : '') + (ST.sim.diffraction ? '-diffraction' : '') + '.json';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   });
@@ -210,7 +212,7 @@
       const on = k === sel || k === hov;
       const col = ORDER_COL[Math.min(p.order, ORDER_COL.length - 1)];
       const x = f1(X(p.delay));
-      g.push(`<line x1="${x}" y1="${f1(Y(-range))}" x2="${x}" y2="${f1(Y(lvl(p)))}" stroke="${col}" stroke-width="${on ? 3 : p.order <= 1 ? 1.6 : 1.1}" stroke-opacity="${on ? 1 : p.order <= 1 ? 0.95 : 0.7}"/>`);
+      g.push(`<line x1="${x}" y1="${f1(Y(-range))}" x2="${x}" y2="${f1(Y(lvl(p)))}" stroke="${col}" stroke-width="${on ? 3 : p.order <= 1 ? 1.6 : 1.1}" stroke-opacity="${on ? 1 : p.order <= 1 ? 0.95 : 0.7}"${p.diffracted ? ' stroke-dasharray="3 2"' : ''}/>`);
       if (p.order === 1 || on) g.push(`<circle cx="${x}" cy="${f1(Y(lvl(p)))}" r="${on ? 4 : 2.2}" fill="${col}"/>`);
     }
     for (const k of [hov, sel]) {
@@ -227,6 +229,7 @@
     $('#chartlegend').innerHTML =
       ['Direct', '1st order', '2nd', '3rd', '4th', '5th+'].slice(0, ST.sim.order + 1).map((l, i) => `<span><i style="background:${ORDER_COL[i]}"></i>${l}</span>`).join('') +
       `<span><i style="background:#6557d2;opacity:.35;height:8px"></i>Energy per 1 ms</span>` +
+      (ST.sim.diffraction ? `<span><i style="background:repeating-linear-gradient(90deg,#555 0 3px,transparent 3px 5px)"></i>Bent round an edge (diffraction)</span>` : '') +
       `<span>${bandName()} · ${sp.map((s) => esc(s.name)).join(' + ') || 'no speaker'} → ${esc((listener() || {}).name || 'no listener')}</span>` +
       `<span>Paths with more than ${ST.sim.order} bounce${ST.sim.order > 1 ? 's' : ''} are left out, so later arrivals thin out (raise Order to include them)</span>`;
   }
@@ -303,7 +306,7 @@
       if (strong) {
         q.slice(1, -1).forEach((a, i) => {
           const pl = p.planes[i];
-          const shape = pl.kind === 'ceiling' ? `<rect x="${f1(a.x - 4)}" y="${f1(a.y - 4)}" width="8" height="8" transform="rotate(45 ${f1(a.x)} ${f1(a.y)})"` : pl.kind === 'floor' || pl.kind === 'desk' ? `<rect x="${f1(a.x - 4)}" y="${f1(a.y - 4)}" width="8" height="8"` : `<circle cx="${f1(a.x)}" cy="${f1(a.y)}" r="4.5"`;
+          const shape = pl.kind === 'edge' ? `<path d="M${f1(a.x - 4)} ${f1(a.y - 4)}L${f1(a.x + 4)} ${f1(a.y + 4)}M${f1(a.x - 4)} ${f1(a.y + 4)}L${f1(a.x + 4)} ${f1(a.y - 4)}" stroke-linecap="round"` : pl.kind === 'ceiling' ? `<rect x="${f1(a.x - 4)}" y="${f1(a.y - 4)}" width="8" height="8" transform="rotate(45 ${f1(a.x)} ${f1(a.y)})"` : pl.kind === 'floor' || pl.kind === 'desk' ? `<rect x="${f1(a.x - 4)}" y="${f1(a.y - 4)}" width="8" height="8"` : `<circle cx="${f1(a.x)}" cy="${f1(a.y)}" r="4.5"`;
           g.push(`${shape} fill="#fff" stroke="${col}" stroke-width="1.5"/>`);
           g.push(`<text x="${f1(a.x + 7)}" y="${f1(a.y - 6)}" font-size="10.5" fill="${col}" stroke="#fff" stroke-width="3" paint-order="stroke">${i + 1}</text>`);
         });
@@ -335,13 +338,18 @@
     const steps = [`<div><b>${esc(p.spk.name)}</b> · z ${fmt(p.pts[0].z, 0)} cm · leaves ${fmt(p.offAxis, 0)}° off axis</div>`];
     p.planes.forEach((pl, i) => {
       const Q = p.pts[i + 1];
+      if (pl.kind === 'edge') {
+        const lossTxt = b >= NB ? SIM.BAND_LABELS.map((l, k) => `${l} −${fmt(pl.dz[k], 1)}`).join(', ') : `−${fmt(pl.dz[b], 1)} dB`;
+        steps.push(`<div>${i + 1}. bends round ${esc(pl.name)} at (${fmt(Q.x, 0)}, ${fmt(Q.y, 0)}), z ${fmt(Q.z, 0)} cm · ${fmt(p.diffDelta, 1)} cm detour · ${lossTxt}</div>`);
+        return;
+      }
       const a = b >= NB ? '' : ` · α ${fmt(pl.alpha[b], 2)}`;
       steps.push(`<div>${i + 1}. ${esc(pl.name)} at (${fmt(Q.x, 0)}, ${fmt(Q.y, 0)}), z ${fmt(Q.z, 0)} cm${a}</div>`);
     });
     steps.push(`<div><b>${esc((listener() || {}).name || 'Listener')}</b> · ear z ${fmt(p.pts[p.pts.length - 1].z, 0)} cm</div>`);
     const head = SIM.BAND_LABELS.map((l, i) => `<th class="${i === b ? 'on' : ''}">${l}</th>`).join('') + `<th class="${b >= NB ? 'on' : ''}">All</th>`;
     const row = p.db.map((d, i) => `<td class="${i === b ? 'on' : ''}">${fmt(d, 1)}</td>`).join('') + `<td class="${b >= NB ? 'on' : ''}">${fmt(p.dbAll, 1)}</td>`;
-    el.innerHTML = `<div class="sub" style="margin-top:0">${p.order === 0 ? 'Direct sound' : `Order ${p.order} reflection`}</div>
+    el.innerHTML = `<div class="sub" style="margin-top:0">${p.order === 0 ? 'Direct sound' : `Order ${p.order} reflection`}${p.diffracted ? ', diffracted' : ''}</div>
       <div class="route">${steps.join('')}</div>
       <div>Path ${fmt(p.len, 0)} cm (direct ${fmt(p.direct, 0)} cm) · arrives ${fmt(p.delay, 2)} ms after the direct sound</div>
       ${p.crossed.length ? `<div class="thr">Passes through: ${p.crossed.map((o) => esc(o.name)).join(', ')}</div>` : ''}
@@ -360,7 +368,7 @@
     const sc = ST.sc;
     if (!sc) return;
     const sp = chosenSpeakers();
-    const key = ST.json + '|' + bandIdx() + '|' + sp.map((s) => s.id).join(',') + '|' + JSON.stringify(ST.sim.mats);
+    const key = ST.json + '|' + bandIdx() + '|' + sp.map((s) => s.id).join(',') + '|' + JSON.stringify(ST.sim.mats) + '|' + !!ST.sim.diffraction + '|' + !!ST.sim.empty;
     if (ST.mapsKey !== key) {
       ST.maps = SIM.surfaceMaps(sc, sp, bandIdx() >= NB ? -1 : bandIdx(), 5);
       ST.mapsKey = key;
@@ -459,7 +467,8 @@
       <span>−${range} dB<span class="grad" style="background:linear-gradient(to right, rgb(68,1,84), rgb(59,82,139), rgb(33,145,140), rgb(94,201,98), rgb(253,231,37))"></span>0 dB (loudest spot)</span>
       <span><span class="mk" style="background:#fff;border:1.5px solid ${SPK[0]}"></span>first-order reflection point reaching the ear (size = level)</span>
       <span><span class="mk" style="background:#555;border:1.5px solid #fff"></span>higher-order bounce point</span>
-      <span>White outline: absorber</span>`;
+      <span>White outline: absorber</span>
+      <span>${ST.sim.diffraction ? 'Shadows include sound bent round desk edges and room corners (single-edge diffraction)' : 'Diffraction off: shadows are hard, as if sound were light'}</span>`;
   }
   function label(ctx, text, x, y) {
     ctx.font = '10.5px Roboto, -apple-system, Segoe UI, Helvetica, Arial, sans-serif';
