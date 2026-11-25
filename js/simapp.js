@@ -479,7 +479,7 @@
       <span><span class="mk" style="background:#fff;border:1.5px solid ${SPK[0]}"></span>first-order reflection point reaching the ear (size = level)</span>
       <span><span class="mk" style="background:#555;border:1.5px solid #fff"></span>higher-order bounce point</span>
       <span>White outline: absorber</span>
-      <span>${ST.sim.diffraction ? 'Shadows include sound bent round desk edges and room corners (single-edge diffraction)' : 'Diffraction off: shadows are hard, as if sound were light'}</span>`;
+      <span>${ST.sim.diffraction ? 'Shadows include sound bent round desk edges, room corners and window recesses (single-edge diffraction)' : 'Diffraction off: shadows are hard, as if sound were light'}</span>`;
   }
   function label(ctx, text, x, y) {
     ctx.font = '10.5px Roboto, -apple-system, Segoe UI, Helvetica, Arial, sans-serif';

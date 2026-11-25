@@ -192,6 +192,18 @@
       const p = G.add(b, G.mul(inward, 0.3));
       out.push({ a: { x: p.x, y: p.y, z: 0 }, b: { x: p.x, y: p.y, z: H }, owner: null, name: 'Corner ' + M.wallName(sc.room, (i - 1 + n) % n) + ' / ' + M.wallName(sc.room, i) });
     }
+    // The four edges of a window recess at the wall surface (sides, sill, head). Each is nudged 2 mm into
+    // the room and into the opening, so legs that touch it count as passing through the opening.
+    for (const h of sc.openings || []) {
+      const inf = h.inf;
+      if (inf.depth <= 0.5) continue; // flush: no recess, nothing to bend round
+      const e = 0.2, n_ = inf.n, t = inf.t, nm = h.o.name;
+      const at = (q, du, dz, z) => ({ x: q.x + n_.x * e + t.x * du, y: q.y + n_.y * e + t.y * du, z: z + dz });
+      out.push({ a: at(inf.A0, e, 0, inf.z0), b: at(inf.A0, e, 0, inf.z1), owner: null, name: nm + ' recess side edge' });
+      out.push({ a: at(inf.A1, -e, 0, inf.z0), b: at(inf.A1, -e, 0, inf.z1), owner: null, name: nm + ' recess side edge' });
+      if (inf.z0 > 0.5) out.push({ a: at(inf.A0, e, e, inf.z0), b: at(inf.A1, -e, e, inf.z0), owner: null, name: nm + ' sill edge' });
+      if (inf.z1 < H - 0.5) out.push({ a: at(inf.A0, e, -e, inf.z1), b: at(inf.A1, -e, -e, inf.z1), owner: null, name: nm + ' head edge' });
+    }
     return out;
   };
   // Loss for sound bent around one edge, per band (ISO 9613-2 barrier term, single diffraction):
