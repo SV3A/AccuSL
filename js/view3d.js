@@ -48,13 +48,13 @@ const ST = {
 // Lighting (Lighting panel). Sun direction: azimuth in plan degrees (0 = +x, counter-clockwise) and elevation.
 // sunWindow: aim the sun in through the first window (sunSide: angle off the window's axis); otherwise sunAz.
 // lampOn / lampX / lampY (cm; null = room centre) / lumens / kelvin: a ceiling lamp (3D view only).
-const LIGHT_DEFAULTS = { tone: 'ACESFilmic', exposure: 0.8, env: 1, hemi: 0.7, sun: 3, shadows: true, sunWindow: true, sunSide: -20, sunAz: 236, sunEl: 35, lampOn: true, lampShow: false, lampX: null, lampY: null, lumens: 1200, kelvin: 3000, lampSpread: 70, daylight: 1.5, sunSoft: 6 };
+const LIGHT_DEFAULTS = { tone: 'ACESFilmic', exposure: 0.8, env: 1, hemi: 0.7, sun: 3, bounce: 1, shadows: true, sunWindow: true, sunSide: -20, sunAz: 236, sunEl: 35, lampOn: true, lampShow: false, lampX: null, lampY: null, lumens: 1200, kelvin: 3000, lampSpread: 70, daylight: 1.5, sunSoft: 6 };
 ST.light = Object.assign({}, LIGHT_DEFAULTS);
 // One-click looks. "Original" is the 3D view as it first was: no tone mapping, no environment light,
 // bright ambient light and the sun from the same direction.
 const LIGHT_PRESETS = [
   ['Studio', LIGHT_DEFAULTS],
-  ['Original', { tone: 'No', exposure: 1, env: 0, hemi: 1.6, sun: 1.3, shadows: true, sunWindow: false, sunSide: -20, sunAz: 236, sunEl: 59, lampOn: false, lampShow: false, lampX: null, lampY: null, lumens: 1200, kelvin: 3000, lampSpread: 70, daylight: 0, sunSoft: 1 }],
+  ['Original', { tone: 'No', exposure: 1, env: 0, hemi: 1.6, sun: 1.3, bounce: 0, shadows: true, sunWindow: false, sunSide: -20, sunAz: 236, sunEl: 59, lampOn: false, lampShow: false, lampX: null, lampY: null, lumens: 1200, kelvin: 3000, lampSpread: 70, daylight: 0, sunSoft: 1 }],
 ];
 // Surface finishes (Surfaces panel), see js/surfaces3d.js.
 const SF = RA.surfaces3d;
@@ -124,6 +124,22 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.12;
 controls.screenSpacePanning = true;
+// Render on demand: a frame is drawn only after something changed (invalidate()), not continuously.
+// The orbit controls ask for the next frame themselves while they move or glide to a stop.
+let dirty = false;
+function invalidate() {
+  if (dirty) return;
+  dirty = true;
+  requestAnimationFrame(tick);
+}
+function tick() {
+  dirty = false;
+  render();
+}
+controls.addEventListener('change', invalidate);
+// Any interaction with the page (panels, toolbar, keys, wheel, drags) may change the view: redraw after it.
+for (const ev of ['input', 'change', 'click', 'keydown', 'wheel', 'pointerdown', 'pointerup']) window.addEventListener(ev, invalidate, { capture: true, passive: true });
+window.addEventListener('pointermove', (e) => { if (e.buttons) invalidate(); }, { capture: true, passive: true });
 {
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(renderer), 0.04).texture;
@@ -252,6 +268,7 @@ function disposeRoot() {
 
 // ------------------------------------------------------------------ scene from project
 function build() {
+  invalidate();
   disposeRoot();
   const P = ST.project;
   if (!P) return;
@@ -629,6 +646,7 @@ function frame() {
   return { bb, H, L, c: { x: (bb.x0 + bb.x1) / 2, y: (bb.y0 + bb.y1) / 2 }, span: Math.max(bb.w, bb.h, H), F: L ? G.dir(L.yaw) : { x: 1, y: 0 } };
 }
 function setView(v) {
+  invalidate();
   if (!ST.project || ST.project.room.vertices.length < 3) return;
   ST.view = v;
   document.querySelectorAll('#views button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
@@ -665,6 +683,7 @@ const TONES = [['No', 'None'], ['Linear', 'Linear'], ['Reinhard', 'Reinhard'], [
   .filter(([k]) => THREE[k + 'ToneMapping'] !== undefined);
 // Put the sun at its azimuth / elevation around the room and size its shadow area to the room.
 function placeSun() {
+  invalidate();
   const P = ST.project;
   if (!P || P.room.vertices.length < 3) return;
   const bb = G.bbox(P.room.vertices), H = P.room.height;
@@ -684,8 +703,133 @@ function placeSun() {
   const sc = sun.shadow.camera;
   sc.left = sc.bottom = -span; sc.right = sc.top = span; sc.near = 0.1; sc.far = dist * 2 + span * 2;
   sc.updateProjectionMatrix();
+  placeBounce(azDeg);
+}
+
+// Fake sun bounce. The renderer has no global illumination, so sunlight landing on the floor or a wall would
+// light nothing else. Two stand-ins: (1) an area light over each sunlit patch, facing into the room, as bright
+// as that surface looks there (radiance = reflectance × sun irradiance / π) and tinted by it; (2) an even fill
+// for the further bounces between walls, ceiling and floor (bounced flux × ρ/(1−ρ) / room surface area).
+// A patch is where the light through a window's room-side and outer openings lands: on the floor plan, or on
+// another wall (clipped to that wall). Openings in the lit wall and objects in the way are ignored.
+// A fixed pool of lights, always in the scene: changing the number of lights would recompile every shader,
+// so moving the sun only moves and resizes these. Unused ones have intensity 0.
+const BOUNCE_POOL = 3;
+const bounceFill = new THREE.AmbientLight(0xffffff, 0);
+scene.add(bounceFill);
+ST.bounce = { lights: [], flux: 0, fill: 0 };
+for (let i = 0; i < BOUNCE_POOL; i++) {
+  const rl = new THREE.RectAreaLight(0xffffff, 0, 0.01, 0.01);
+  rl.userData.rad = 0;
+  scene.add(rl);
+  ST.bounce.lights.push(rl);
+}
+// Clip polygon subj to the convex polygon clip (Sutherland–Hodgman); either orientation.
+function clipConvex(subj, clip) {
+  const s = Math.sign(G.area(clip)) || 1;
+  let out = subj;
+  for (let i = 0; i < clip.length && out.length; i++) {
+    const a = clip[i], e = G.sub(clip[(i + 1) % clip.length], a), side = (p) => s * G.cross(e, G.sub(p, a));
+    const inp = out;
+    out = [];
+    for (let k = 0; k < inp.length; k++) {
+      const p = inp[k], q = inp[(k + 1) % inp.length], sp = side(p), sq = side(q);
+      if (sp >= 0) out.push(p);
+      if ((sp >= 0) !== (sq >= 0)) out.push(G.add(p, G.mul(G.sub(q, p), sp / (sp - sq))));
+    }
+  }
+  return out;
+}
+function polyCentroid(pts) {
+  let a = 0, cx = 0, cy = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length], c = p.x * q.y - q.x * p.y;
+    a += c; cx += (p.x + q.x) * c; cy += (p.y + q.y) * c;
+  }
+  return a ? { x: cx / (3 * a), y: cy / (3 * a) } : pts[0];
+}
+const linLum = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+const tintOf = (c) => c.clone().multiplyScalar(1 / Math.max(c.r, c.g, c.b, 1e-3));
+function placeBounce(azDeg) {
+  const B = ST.bounce, P = ST.project, V = P.room.vertices, H = P.room.height, N = G.inwardNormals(V);
+  const az = (azDeg * Math.PI) / 180, el = (ST.light.sunEl * Math.PI) / 180, tanEl = Math.tan(el);
+  const toSun = { x: Math.cos(az), y: Math.sin(az) }, h = { x: -toSun.x, y: -toSun.y }; // h: the light's way, in plan
+  const floorCol = new THREE.Color(ST.finish.floor.color), wallCol = new THREE.Color(ST.finish.walls.color);
+  const rhoF = linLum(floorCol), rhoW = linLum(wallCol);
+  const patches = []; // { pos, normal (plan, or null = up), along (plan), w, h (cm), col, rad (radiance per unit sun), flux }
+  // Equivalent rectangle of a patch: same area, extent along u, centred on it. pts in (u, v) coordinates.
+  const rect = (pts) => {
+    const a = pts.length > 2 ? Math.abs(G.area(pts)) : 0;
+    if (a < 1) return null;
+    let lo = Infinity, hi = -Infinity;
+    for (const p of pts) { lo = Math.min(lo, p.x); hi = Math.max(hi, p.x); }
+    const c = polyCentroid(pts), w = Math.max(1, hi - lo);
+    return { a, u: (lo + hi) / 2, v: c.y, w, h: a / w };
+  };
+  for (const o of P.objects) {
+    if (o.type !== 'opening' || o.kind !== 'window' || o.visible === false) continue;
+    const inf = M.openingInfo(P.room, o);
+    if (!inf || G.dot(toSun, inf.n) >= 0) continue; // n points into the room: the sun must be outside
+    const faces = [[inf.A0, inf.A1]];
+    if (inf.depth > 0.5) faces.push([inf.B0, inf.B1]);
+    // Floor: the openings projected down along the sun, inside the floor plan. Floor (u, v) = plan (x, y).
+    {
+      const cot = 1 / tanEl, proj = (p, z) => G.add(p, G.mul(h, z * cot));
+      let pts = V;
+      for (const [p, q] of faces) pts = clipConvex(pts, [proj(p, inf.z0), proj(q, inf.z0), proj(q, inf.z1), proj(p, inf.z1)]);
+      const t = G.norm(G.sub(inf.A1, inf.A0)), nrm = G.perp(t), c0 = pts.length ? polyCentroid(pts) : null;
+      // in window-aligned coordinates so the rectangle lies along the window wall
+      const loc = pts.map((p) => ({ x: G.dot(G.sub(p, c0), t), y: G.dot(G.sub(p, c0), nrm) }));
+      const r = c0 && rect(loc);
+      if (r) {
+        const E = Math.sin(el); // per unit sun
+        patches.push({ pos: G.add(c0, G.add(G.mul(t, r.u), G.mul(nrm, r.v))), z: 1, normal: null, along: t, w: r.w, h: r.h, col: floorCol, rad: (rhoF * E) / Math.PI, flux: rhoF * E * r.a * K * K });
+      }
+    }
+    // Walls the light is heading towards: the openings projected along the sun onto the wall's plane,
+    // inside the wall. Wall (u, v) = (along the wall from its start, height).
+    for (let j = 0; j < V.length; j++) {
+      const n = N[j], hn = G.dot(h, n);
+      if (j === inf.i || hn >= -1e-6) continue;
+      const a0 = V[j], len = G.dist(a0, V[(j + 1) % V.length]), t = G.norm(G.sub(V[(j + 1) % V.length], a0));
+      const proj = (p, z) => {
+        const d = G.dot(G.sub(p, a0), n) / -hn, q = G.add(p, G.mul(h, d));
+        return { x: G.dot(G.sub(q, a0), t), y: z - d * tanEl };
+      };
+      let pts = [{ x: 0, y: 0 }, { x: len, y: 0 }, { x: len, y: H }, { x: 0, y: H }];
+      for (const [p, q] of faces) pts = clipConvex(pts, [proj(p, inf.z0), proj(q, inf.z0), proj(q, inf.z1), proj(p, inf.z1)]);
+      const r = rect(pts);
+      if (!r) continue;
+      const E = Math.cos(el) * -hn; // per unit sun: cosine between the sun and the wall's normal
+      patches.push({ pos: G.add(G.add(a0, G.mul(t, r.u)), G.mul(n, 1)), z: r.v, normal: n, along: t, w: r.w, h: r.h, col: wallCol, rad: (rhoW * E) / Math.PI, flux: rhoW * E * r.a * K * K });
+    }
+  }
+  // The brightest patches get the pool's lights; all of them count for the fill.
+  patches.sort((x, y) => y.flux - x.flux);
+  B.flux = patches.reduce((s, x) => s + x.flux, 0);
+  B.lights.forEach((rl, i) => {
+    const x = patches[i];
+    rl.userData.rad = x ? x.rad : 0;
+    if (!x) { rl.width = rl.height = 0.01; return; }
+    rl.width = x.w * K; rl.height = x.h * K;
+    rl.color.copy(tintOf(x.col));
+    rl.position.copy(W3(x.pos.x, x.pos.y, x.z));
+    if (x.normal) rl.rotation.set(0, Math.atan2(-x.normal.x, x.normal.y), 0, 'YXZ'); // facing n, width along the wall
+    else rl.rotation.set(Math.PI / 2, Math.atan2(x.along.y, x.along.x), 0, 'YXZ'); // facing up, width along the window wall
+  });
+  // Further bounces: area-weighted reflectance and colour of floor, ceiling and walls.
+  const fa = Math.abs(G.area(V)) * K * K;
+  let per = 0;
+  for (let i = 0; i < V.length; i++) per += G.dist(V[i], V[(i + 1) % V.length]);
+  const wa = per * K * H * K, tot = 2 * fa + wa;
+  const avg = new THREE.Color(0, 0, 0);
+  for (const [col, ar] of [[floorCol, fa], [new THREE.Color(ST.finish.ceiling.color), fa], [wallCol, wa]]) avg.add(col.clone().multiplyScalar(ar / tot));
+  const rho = Math.min(0.85, linLum(avg));
+  B.fill = rho / (1 - rho) / tot; // × bounced flux gives the fill irradiance
+  bounceFill.color.copy(tintOf(avg));
 }
 function applyLighting() {
+  invalidate();
   const L = ST.light;
   const tone = THREE[L.tone + 'ToneMapping'];
   const toneChanged = renderer.toneMapping !== (tone ?? THREE.ACESFilmicToneMapping);
@@ -700,6 +844,11 @@ function applyLighting() {
   }
   const shadowsChanged = renderer.shadowMap.enabled !== L.shadows;
   for (const rl of ST.daylights || []) rl.intensity = (L.daylight ?? 0) * DAYLIGHT_SCALE;
+  {
+    const B = ST.bounce, k = (L.bounce ?? 0) * L.sun;
+    for (const rl of B.lights) rl.intensity = k * rl.userData.rad;
+    bounceFill.intensity = k * B.flux * B.fill;
+  }
   sun.shadow.radius = Math.max(1, L.sunSoft ?? 1);
   renderer.shadowMap.enabled = L.shadows;
   sun.castShadow = L.shadows;
@@ -713,7 +862,7 @@ function applyLighting() {
 }
 const LIGHT_SLIDERS = [
   ['exposure', 'Exposure', 0.1, 3, 0.05], ['env', 'Environment light', 0, 3, 0.05], ['hemi', 'Ambient light', 0, 3, 0.05],
-  ['sun', 'Sun', 0, 4, 0.05], ['sunSoft', 'Sun softness', 1, 25, 1], ['daylight', 'Window daylight', 0, 6, 0.1],
+  ['sun', 'Sun', 0, 4, 0.05], ['bounce', 'Sun bounce', 0, 5, 0.05], ['sunSoft', 'Sun softness', 1, 25, 1], ['daylight', 'Window daylight', 0, 6, 0.1],
   ['sunSide', 'Sun angle at window', -70, 70, 1, 'win'], ['sunAz', 'Sun direction', 0, 360, 1, 'free'], ['sunEl', 'Sun height', 5, 90, 1],
 ];
 function buildLightPanel() {
@@ -914,6 +1063,7 @@ function aimAtSpeakers() {
   } else ST.look = { yaw: L.yaw, pitch: 0 };
 }
 function placeEye() {
+  invalidate();
   const L = listenerObj();
   if (!L) return;
   const e = eyePoint(L);
@@ -1009,6 +1159,7 @@ $('#views').addEventListener('click', (e) => {
 });
 
 function resize() {
+  invalidate();
   const r = $('#stage3d').getBoundingClientRect();
   const w = Math.max(50, r.width), h = Math.max(50, r.height);
   renderer.setSize(w, h);
@@ -1022,7 +1173,7 @@ resize();
 
 const tmp = new THREE.Vector3();
 function render() {
-  if (!ST.fp) controls.update();
+  if (!ST.fp) controls.update(); // dispatches 'change' while the camera is still gliding (damping), see invalidate()
   // Cut-away: hide walls between the camera and the room; hide the ceiling when looking from above.
   const H = ST.project ? ST.project.room.height * K : 0;
   for (const w of ST.walls) { const v = !(ST.opt.cutaway && tmp.copy(camera.position).sub(w.mid).dot(w.out) > 0); for (const m of w.meshes) m.visible = v; }
@@ -1038,10 +1189,6 @@ function render() {
   for (const h of ST.heads) { const show = !(me && me.id === h.id) && camera.position.distanceTo(h.ear) > h.r * 3; for (const m of h.parts) m.visible = show; }
   renderer.render(scene, camera);
   labels.render(scene, camera);
-}
-function tick() {
-  render();
-  requestAnimationFrame(tick);
 }
 
 // ------------------------------------------------------------------ project input (same protocol as sim.html)
@@ -1067,6 +1214,6 @@ window.addEventListener('storage', (e) => {
 if (window.opener && !window.opener.closed) { try { window.opener.postMessage({ type: 'roomplanner:hello' }, target); } catch (e) { /* ignore */ } }
 if (!ST.project) showMsg('No project yet. Open this window from the planner (3D).');
 
-RA.view3d = { state: ST, build, setView, camera, renderer, scene, render };
-tick();
+RA.view3d = { state: ST, build, setView, camera, renderer, scene, render, invalidate };
+invalidate();
 })();
