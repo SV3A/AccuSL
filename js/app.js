@@ -19,8 +19,6 @@
   const TOOLS = [
     { id: 'select', label: 'Move', key: 'v', icon: ic('<path d="M8 4v18l4.6-4.4 3.4 7.2 3-1.4-3.4-7.1H22z" fill="#fff"/>'),
       hint: 'Click to select, drag to move. Drag empty space to pan, scroll to zoom. Hold Shift while dragging to move straight sideways or up/down. Round handle rotates (Shift: 15° steps). Alt places freely.' },
-    { id: 'room', label: 'Room', key: 'w', icon: ic('<path d="M5 6h18v11h-8v6H5z" stroke-width="2"/><rect x="3.5" y="4.5" width="3" height="3" fill="#6557d2" stroke="none"/><rect x="21.5" y="4.5" width="3" height="3" fill="#6557d2" stroke="none"/>'),
-      hint: 'Click to place wall corners; they line up with earlier corners (dashed guide). Click the first corner or press Enter to close the room. Shift: 45° steps. Alt: no snapping. Esc cancels.' },
     { id: 'window', label: 'Window', key: 'i', icon: ic('<path d="M3 9h22" stroke-width="2.4"/><rect x="8" y="9" width="12" height="6" fill="#eaf2fb" stroke="#3d6aa3"/><path d="M8 13.6h12" stroke="#3d6aa3"/>'),
       hint: 'Click on a wall to put a window (opening with a recess and glass) into it; drag it along the wall. Set width, height, sill height and recess depth in the properties.' },
     { id: 'door', label: 'Door', key: 'r', icon: ic('<path d="M3 9h5M20 9h5" stroke-width="2.4"/><path d="M8 9v12" stroke="#8a6d4b" stroke-width="1.8"/><path d="M8 21a12 12 0 0 0 12-12" stroke-dasharray="2 2"/>'),
@@ -327,10 +325,10 @@
     if (guides.length) S.align = guides.map((g) => ({ from: g.from, to: out, ax: g.ax }));
     return out;
   }
-  // Snapping for a point being drawn with the Room or Outline tool.
+  // Snapping for a point being drawn with the Outline tool.
   function polyDrawSnap(w, e) {
     const pts = S.preview.pts;
-    let sp = snapPoint(w, S.tool === 'room' ? { noObjects: true, noWalls: true } : {}, e);
+    let sp = snapPoint(w, {}, e);
     S.align = null;
     if (e.shiftKey && pts.length) return { p: constrain45(pts[pts.length - 1], sp.p), kind: 'grid' };
     if (sp.kind === 'grid' || sp.kind === 'free') sp = { p: alignTo(sp.p, w, pts, e, 'xy', pts.length ? [pts[pts.length - 1], pts[0]] : []), kind: sp.kind };
@@ -378,7 +376,7 @@
     if (e.button === 1 || e.button === 2 || S.space) { startPan(sx, sy); return; }
     if (e.button !== 0) return;
     if (S.tool === 'select') return selectDown(e, w, sx, sy);
-    if (S.tool === 'room' || S.tool === 'outline') return roomClick(e, w);
+    if (S.tool === 'outline') return polyClick(e, w);
     if (S.tool === 'shape') {
       const sp = snapPoint(w, {}, e);
       S.preview.rect = sp.p;
@@ -469,7 +467,7 @@
     startPan(sx, sy);
   }
 
-  function roomClick(e, w) {
+  function polyClick(e, w) {
     const pv = S.preview;
     const sp = polyDrawSnap(w, e);
     if (pv.pts.length >= 3 && G.dist(sp.p, pv.pts[0]) * S.view.k < 10) return closePoly();
@@ -487,25 +485,16 @@
   function closePoly() {
     const pts = S.preview.pts;
     if (pts.length < 3) return;
-    if (S.tool === 'outline') {
-      const bb = G.bbox(pts);
-      const c = { x: (bb.x0 + bb.x1) / 2, y: (bb.y0 + bb.y1) / 2 };
-      // yaw 90: local u = +x, v = +y
-      const o = M.create(P(), 'shape', { shape: 'polygon', x: c.x, y: c.y, yaw: 90, w: bb.w, d: bb.h, pts: pts.map((p) => ({ u: p.x - c.x, v: p.y - c.y })) });
-      P().objects.push(o);
-      S.preview.pts = [];
-      commit();
-      S.sel = o.id; S.selVertex = -1; S.rebuild = true;
-      showTab('object');
-      changed();
-      return;
-    }
-    P().room.vertices = pts.map((p) => ({ x: p.x, y: p.y }));
-    P().room.wallNames = [];
-    P().room.wallMats = [];
+    const bb = G.bbox(pts);
+    const c = { x: (bb.x0 + bb.x1) / 2, y: (bb.y0 + bb.y1) / 2 };
+    // yaw 90: local u = +x, v = +y
+    const o = M.create(P(), 'shape', { shape: 'polygon', x: c.x, y: c.y, yaw: 90, w: bb.w, d: bb.h, pts: pts.map((p) => ({ u: p.x - c.x, v: p.y - c.y })) });
+    P().objects.push(o);
+    S.preview.pts = [];
     commit();
-    setTool('select');
-    select('room');
+    S.sel = o.id; S.selVertex = -1; S.rebuild = true;
+    showTab('object');
+    changed();
   }
 
   // Line segments measurements can snap to: walls, object outlines, other measurements.
@@ -710,7 +699,7 @@
       S.snap = sp.kind === 'grid' || sp.kind === 'free' ? null : sp;
       S.preview.mouse = sp.p;
       req();
-    } else if (['room', 'outline', 'shape'].includes(S.tool)) {
+    } else if (['outline', 'shape'].includes(S.tool)) {
       const sp = S.tool === 'shape' ? snapPoint(w, {}, e) : polyDrawSnap(w, e);
       S.snap = sp.kind === 'grid' || sp.kind === 'free' ? null : sp;
       S.preview.mouse = sp.p;
@@ -749,7 +738,7 @@
   svg.addEventListener('pointercancel', endDrag);
   svg.addEventListener('pointerleave', () => { if (S.hover) { S.hover = null; req(); } });
   svg.addEventListener('dblclick', (e) => {
-    if ((S.tool === 'room' || S.tool === 'outline') && S.preview.pts.length >= 3) closePoly();
+    if (S.tool === 'outline' && S.preview.pts.length >= 3) closePoly();
   });
   svg.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -809,7 +798,7 @@
       else { setTool('select'); select(null); }
       return;
     }
-    if (e.key === 'Enter' && (S.tool === 'room' || S.tool === 'outline')) { closePoly(); return; }
+    if (e.key === 'Enter' && S.tool === 'outline') { closePoly(); return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelection(); return; }
     if (e.key.startsWith('Arrow')) {
       e.preventDefault();
@@ -936,7 +925,7 @@
 
   // ------------------------------------------------------------------ object list (algebra view)
   const GROUPS = [
-    ['Windows and doors', ['opening']],
+    ['Room', ['opening']], // the room itself is listed first in this group
     ['Sources and listeners', ['speaker', 'listener']],
     ['Treatment', ['panel', 'trap', 'cloud', 'rug']],
     ['Furniture and reference', ['desk', 'shape', 'box']],
@@ -974,11 +963,13 @@
     const p = P();
     const h = [];
     const V = p.room.vertices;
-    h.push(`<div class="row${S.sel === 'room' ? ' sel' : ''}" data-id="room"><span class="marble" style="background:#2b2b2b"></span><span class="txt"><span class="nm">Room</span><span class="val">${V.length} walls · ${fmt(Math.abs(G.area(V)) / 10000, 2)} m² · h ${fmt(p.room.height)}</span></span></div>`);
+    const roomRow = `<div class="row${S.sel === 'room' ? ' sel' : ''}" data-id="room"><span class="marble" style="background:#2b2b2b"></span><span class="txt"><span class="nm">Room</span><span class="val">${V.length} walls · ${fmt(Math.abs(G.area(V)) / 10000, 2)} m² · h ${fmt(p.room.height)}</span></span></div>`;
     for (const [title, types] of GROUPS) {
       const items = p.objects.filter((o) => types.includes(o.type));
-      if (!items.length) continue;
+      const isRoom = title === 'Room';
+      if (!items.length && !isRoom) continue;
       h.push(`<div class="grp">${title}</div>`);
+      if (isRoom) h.push(roomRow);
       for (const o of items) {
         h.push(`<div class="row${S.sel === o.id ? ' sel' : ''}" data-id="${o.id}"><span class="marble${o.visible === false ? ' off' : ''}" data-vis="${o.id}" title="Show / hide" style="background:${marbleColor(o)}"></span>` +
           `<span class="txt"><span class="nm">${o.locked ? LOCK_ICON : ''}${R.esc(o.name)}</span><span class="val">${valueText(o)}</span></span></div>`);

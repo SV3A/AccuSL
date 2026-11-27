@@ -455,9 +455,9 @@
           const m = T({ x: (a.x + b.x) / 2, y: Math.max(a.y, b.y) });
           o.push(`<g ${FONT}>${txt(m.x, m.y - 6, fmt(Math.abs(b.x - a.x)) + ' × ' + fmt(Math.abs(b.y - a.y)) + ' cm', { size: 11.5, color: COL.sel })}</g>`);
         }
-        if ((pv.tool === 'room' || pv.tool === 'outline') && pv.pts.length) {
+        if (pv.tool === 'outline' && pv.pts.length) {
           const all = pv.pts.concat([pv.mouse]);
-          o.push(`<polyline points="${pts(all)}" fill="none" stroke="${pv.tool === 'room' ? COL.wall : COL.sel}" stroke-width="${pv.tool === 'room' ? 2 : 1.2}" stroke-dasharray="6 4"/>`);
+          o.push(`<polyline points="${pts(all)}" fill="none" stroke="${COL.sel}" stroke-width="1.2" stroke-dasharray="6 4"/>`);
           const lg = [];
           pv.pts.forEach((p, i) => {
             const q = T(p);
