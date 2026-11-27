@@ -6,7 +6,7 @@
 
 Reads either
   * a planner project (.json saved with "Save"), or
-  * a simulation export (.json from "Export paths" in the simulation window),
+  * a simulation export (.json from "Export paths" in the analysis window),
 builds the same room in pyroomacoustics (polygon floor plan extruded to the ceiling height,
 octave-band wall/floor/ceiling materials, air absorption), puts a source at each speaker's
 acoustic centre and a microphone at the listener's ear, and lists the image sources that

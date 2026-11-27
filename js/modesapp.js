@@ -1,10 +1,9 @@
-// Room modes window: frequency response at the listener, mode list and shapes, seat map.
+// Room modes in the analysis window (analyse.html): frequency response at the listener, mode list and shapes, seat map.
+// Project input, speaker/listener/empty-room controls and tabs are in analyse.js.
 (function (RA) {
   'use strict';
-  const G = RA.geom, M = RA.model, SIM = RA.sim, MO = RA.modes;
+  const G = RA.geom, M = RA.model, SIM = RA.sim, MO = RA.modes, SH = RA.analyse;
   const $ = (s) => document.querySelector(s);
-  const LS_KEY = 'roomplanner.project.v1';
-  const SIM_KEY = 'roomplanner.sim.v1';
   const MODES_KEY = 'roomplanner.modes.v1';
   const SPK = ['#d0661c', '#2f6db5', '#8e44ad', '#16a085', '#c0392b', '#6d6d6d'];
   const TYPE_COL = { axial: '#d9480f', tangential: '#1971c2', oblique: '#adb5bd' };
@@ -19,9 +18,10 @@
   const NSEAT_F = 160;
 
   // ------------------------------------------------------------------ state
-  const DEF = { spk: 'both', lis: '', fmax: 200, damp: 'mat', t60: 0.3, hp: '', mapZ: '', seatZ: '', metric: 'std', sf1: 30, sf2: 150, sfreq: 60, empty: false };
+  // Speaker, listener, empty room and materials are the shared simulation settings (ST.sim).
+  const DEF = { fmax: 200, damp: 'mat', t60: 0.3, hp: '', mapZ: '', seatZ: '', metric: 'std', sf1: 30, sf2: 150, sfreq: 60 };
   const ST = {
-    project: null, json: '', src: '', set: loadSet(), sim: loadSim(), tab: 'resp',
+    project: null, json: '', set: loadSet(), sim: SH.sim,
     plan: null, planKey: '', planMs: 0, sc: null, st: null, M3: null, D: null, freqs: null, resp: null,
     sel: null, hover: null, probe: null, seat: null, seatKey: '', seatHover: null, ms: 0,
   };
@@ -31,19 +31,13 @@
     return Object.assign({}, DEF, s || {});
   }
   function saveSet() { try { localStorage.setItem(MODES_KEY, JSON.stringify(ST.set)); } catch (e) { /* storage unavailable */ } }
-  function loadSim() {
-    let s = null;
-    try { s = JSON.parse(localStorage.getItem(SIM_KEY)); } catch (e) { s = null; }
-    const d = JSON.parse(JSON.stringify(SIM.DEFAULTS));
-    return s ? Object.assign(d, s, { mats: Object.assign(d.mats, s.mats || {}) }) : d;
-  }
 
   const speakers = () => (ST.project ? ST.project.objects.filter((o) => o.type === 'speaker' && o.visible !== false) : []);
   const listeners = () => (ST.project ? ST.project.objects.filter((o) => o.type === 'listener' && o.visible !== false) : []);
-  const chosenSpeakers = () => speakers().filter((s) => ST.set.spk === 'both' || ST.set.spk === s.id);
+  const chosenSpeakers = () => speakers().filter((s) => ST.sim.spk === 'both' || ST.sim.spk === s.id);
   function listener() {
     const ls = listeners();
-    return ls.find((l) => l.id === ST.set.lis) || ls.find((l) => l.id === ST.project.settings.pair.l) || ls[0];
+    return ls.find((l) => l.id === ST.sim.lis) || ls.find((l) => l.id === ST.project.settings.pair.l) || ls[0];
   }
   const ear = () => { const L = listener(); return L ? { x: L.x, y: L.y, z: L.z } : null; };
   const mapZ = () => (ST.set.mapZ !== '' && isFinite(+ST.set.mapZ) ? +ST.set.mapZ : (listener() || { z: 115 }).z);
@@ -58,29 +52,13 @@
   const selMode = () => (ST.M3 && ST.sel ? ST.M3.modes.find((m) => modeKey(m) === ST.sel) : null);
   const label = (m) => (m.exact ? '' : '≈') + '(' + m.idx.join(',') + ')';
 
-  // ------------------------------------------------------------------ project input
-  function setJSON(json, src) {
-    if (!json) return;
-    ST.src = src;
-    if (json === ST.json) { $('#srcinfo').textContent = '· ' + src; return; }
-    let p;
-    try { p = M.normalize(JSON.parse(json)); } catch (e) { return; }
-    ST.json = json;
-    ST.project = p;
-    $('#srcinfo').textContent = '· ' + src;
-    schedule();
+  // ------------------------------------------------------------------ input from the shell
+  function update(what) {
+    ST.project = SH.project; ST.json = SH.json;
+    if (what === 'show') renderAll();
+    else if ((what === 'spk' || what === 'lis') && ST.M3) { computeResp(); ST.seatKey = ''; renderAll(); }
+    else schedule();
   }
-  try { setJSON(localStorage.getItem(LS_KEY), 'autosaved project'); } catch (e) { /* no storage */ }
-  const target = location.protocol === 'file:' || location.origin === 'null' ? '*' : location.origin;
-  window.addEventListener('message', (e) => {
-    if (!window.opener || e.source !== window.opener) return;
-    if (e.data && e.data.type === 'roomplanner:project') setJSON(e.data.json, 'live from the planner');
-  });
-  window.addEventListener('storage', (e) => {
-    if (e.key === LS_KEY && e.newValue && !(window.opener && !window.opener.closed)) setJSON(e.newValue, 'autosaved project');
-    if (e.key === SIM_KEY) { ST.sim = loadSim(); schedule(); } // materials changed in the simulation window
-  });
-  if (window.opener && !window.opener.closed) try { window.opener.postMessage({ type: 'roomplanner:hello' }, target); } catch (e) { /* ignore */ }
 
   // ------------------------------------------------------------------ compute
   let timer = 0;
@@ -100,7 +78,7 @@
       ST.planKey = key;
       ST.planMs = performance.now() - t1;
     }
-    ST.sc = SIM.scene(P, { mats: ST.sim.mats, empty: !!ST.set.empty }); // empty: walls, floor and ceiling only
+    ST.sc = SIM.scene(P, { mats: ST.sim.mats, empty: !!ST.sim.empty }); // empty: walls, floor and ceiling only
     ST.st = SIM.roomStats(ST.sc);
     const damp = ST.set.damp === 'fixed' ? { kind: 'fixed', t60: +ST.set.t60 || 0.3 } : { kind: 'mat', loss: MO.lossModel(ST.st, ST.sc) };
     ST.M3 = MO.modes3D(ST.plan, P.room.height, flim, damp);
@@ -127,7 +105,6 @@
   function buildControls() {
     $('#fsel').value = String(ST.set.fmax);
     $('#dampsel').value = ST.set.damp;
-    $('#emptychk').checked = !!ST.set.empty;
     $('#t60in').value = ST.set.t60;
     $('#hpin').value = ST.set.hp;
     $('#metricsel').value = ST.set.metric;
@@ -135,15 +112,6 @@
     $('#sf2').value = ST.set.sf2;
   }
   function syncControls() {
-    const sp = speakers();
-    $('#spksel').innerHTML = (sp.length > 1 ? `<option value="both">All speakers together</option>` : '') + sp.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
-    if (ST.set.spk !== 'both' && !sp.some((s) => s.id === ST.set.spk)) ST.set.spk = 'both';
-    $('#spksel').value = sp.length > 1 ? ST.set.spk : sp[0] ? sp[0].id : '';
-    const ls = listeners();
-    $('#lisctl').style.display = ls.length > 1 ? '' : 'none';
-    $('#lissel').innerHTML = ls.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('');
-    const L0 = ST.project && listener();
-    if (L0) $('#lissel').value = L0.id;
     $('#t60wrap').style.display = ST.set.damp === 'fixed' ? '' : 'none';
     const hp = rolloff();
     $('#hpin').placeholder = ST.set.hp === '' ? (hp ? 'auto ' + hp : 'auto: flat') : 'auto';
@@ -158,11 +126,8 @@
     $('#sfval').textContent = fmt(ST.set.sfreq, 1) + ' Hz';
   }
   const on = (sel, ev, fn) => $(sel).addEventListener(ev, fn);
-  on('#spksel', 'change', (e) => { ST.set.spk = speakers().length > 1 ? e.target.value : 'both'; saveSet(); computeResp(); ST.seatKey = ''; renderAll(); });
-  on('#lissel', 'change', (e) => { ST.set.lis = e.target.value; saveSet(); computeResp(); renderAll(); });
   on('#fsel', 'change', (e) => { ST.set.fmax = +e.target.value; saveSet(); compute(); });
   on('#dampsel', 'change', (e) => { ST.set.damp = e.target.value; saveSet(); compute(); });
-  on('#emptychk', 'change', (e) => { ST.set.empty = e.target.checked; saveSet(); compute(); });
   on('#t60in', 'change', (e) => { const v = +e.target.value; if (v > 0) { ST.set.t60 = v; saveSet(); compute(); } });
   on('#hpin', 'change', (e) => { const v = e.target.value.trim(); ST.set.hp = v === '' || !isFinite(+v) ? '' : Math.max(0, +v); saveSet(); computeResp(); renderAll(); });
   const numSet = (k, after) => (e) => { const v = e.target.value.trim(); ST.set[k] = v === '' || !isFinite(+v) ? '' : +v; saveSet(); after(); };
@@ -172,20 +137,13 @@
   on('#sf1', 'change', (e) => { const v = +e.target.value; if (v >= FMIN) { ST.set.sf1 = v; saveSet(); renderAll(); } });
   on('#sf2', 'change', (e) => { const v = +e.target.value; if (v > FMIN) { ST.set.sf2 = v; saveSet(); renderAll(); } });
   on('#sfr', 'input', (e) => { ST.set.sfreq = FMIN * Math.pow(ST.set.fmax / FMIN, +e.target.value / 1000); saveSet(); $('#sfval').textContent = fmt(ST.set.sfreq, 1) + ' Hz'; renderSeat(); });
-  document.querySelector('.simtabs').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-mtab]');
-    if (!b) return;
-    ST.tab = b.dataset.mtab;
-    document.querySelectorAll('.simtabs button').forEach((x) => x.classList.toggle('on', x === b));
-    for (const t of ['resp', 'seat']) $('#tab-' + t).hidden = t !== ST.tab;
-    renderAll();
-  });
 
   function renderAll() {
+    if (!SH.active('modes')) return; // tab not showing: analyse.js calls update() when it is
     syncControls();
-    if (!ST.project) { $('#simstatus').textContent = 'No project yet. Open this window from the planner (Modes).'; return; }
+    if (!ST.project) { $('#simstatus').textContent = 'No project yet. Open this window from the planner (Analyse ↗).'; return; }
     if (ST.project.room.vertices.length < 3 || !ST.M3) { $('#simstatus').textContent = 'Draw the room first.'; return; }
-    if (ST.tab === 'resp') { renderChart(); renderTable(); renderModePlan(); renderModeInfo(); }
+    if (SH.tab === 'resp') { renderChart(); renderTable(); renderModePlan(); renderModeInfo(); }
     else renderSeat();
     renderStatus();
   }
@@ -195,7 +153,7 @@
       pl.rect ? `Rectangular room: exact modes` : `Plan modes solved numerically on a ${fmt(gr.hx, 1)} × ${fmt(gr.hy, 1)} cm grid (${gr.n} cells, ${fmt(ST.planMs, 0)} ms)`,
       `${tableModes().length} modes up to ${ST.set.fmax} Hz (${ST.M3.modes.length - 1} up to ${fmt(ST.plan.fmax, 0)} Hz in the sum)`,
       `V = ${fmt(ST.M3.vol, 1)} m³`,
-      ...(ST.set.empty ? ['Empty room: absorbers, windows and doors left out'] : []),
+      ...(ST.sim.empty ? ['Empty room: walls, floor and ceiling only'] : []),
     ];
     if (sh) parts.push(`Schroeder frequency ≈ ${fmt(sh.f, 0)} Hz (RT60 ${fmt(sh.T, 2)} s): above it modes overlap and the reflection simulation takes over`);
     parts.push(fmt(ST.ms, 0) + ' ms');
@@ -431,7 +389,7 @@
     ctx.lineWidth = 1;
     for (const o of P.objects) {
       if (o.visible === false || !M.isSolid(o) || o.type === 'speaker' || o.type === 'listener') continue;
-      if (ST.set.empty || !(o.absorber || o.type === 'desk' || o.type === 'opening')) continue;
+      if (ST.sim.empty || !(o.absorber || o.type === 'desk' || o.type === 'opening')) continue;
       const q = M.footprint(o).map(T);
       ctx.beginPath(); q.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath();
       ctx.setLineDash(o.type === 'cloud' || o.type === 'rug' ? [4, 3] : []);
@@ -606,5 +564,5 @@
   buildControls();
   new ResizeObserver(() => { if (ST.M3) renderAll(); }).observe($('#simmain'));
   RA.modesapp = { compute, state: ST, render: renderAll };
-  if (ST.project) compute(); else renderAll();
+  SH.register('modes', { update });
 })((window.RA = window.RA || {}));

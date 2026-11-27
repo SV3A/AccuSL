@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Room Analysis</title>
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/sim.css">
+<link rel="stylesheet" href="css/modes.css">
+<link rel="stylesheet" href="css/analyse.css">
+</head>
+<body>
+<header id="simbar">
+  <div class="simtitle">Analysis <span id="srcinfo"></span></div>
+  <label class="ctl">Speaker <select id="spksel"></select></label>
+  <label class="ctl" id="lisctl">Listener <select id="lissel"></select></label>
+  <span class="cgroup" data-group="sim">
+    <label class="ctl">Band [Hz]<span id="bands" class="seg"></span></label>
+    <label class="ctl">Order <select id="ordsel" title="Highest reflection order (number of bounces)">
+      <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select></label>
+    <label class="ctl">Time <select id="tsel"><option value="20">20 ms</option><option value="40">40 ms</option><option value="60">60 ms</option><option value="100">100 ms</option><option value="200">200 ms</option></select></label>
+    <label class="ctl">Range <select id="rsel"><option value="30">30 dB</option><option value="40">40 dB</option><option value="50">50 dB</option><option value="60">60 dB</option></select></label>
+    <label class="ctl" title="Let sound bend round desk edges, room corners and window recesses into their shadows (single-edge diffraction, ISO 9613-2 barrier formula)"><input type="checkbox" id="diffchk">Diffraction</label>
+  </span>
+  <span class="cgroup" data-group="modes" hidden>
+    <label class="ctl">Up to <select id="fsel"><option value="150">150 Hz</option><option value="200">200 Hz</option><option value="250">250 Hz</option><option value="300">300 Hz</option></select></label>
+    <label class="ctl" title="Mode damping: from the materials (set in the Room &amp; RT60 tab) and absorbers, or the same reverberation time for every mode">Damping
+      <select id="dampsel"><option value="mat">From materials</option><option value="fixed">Fixed RT60</option></select>
+      <span id="t60wrap"><input type="number" id="t60in" min="0.05" max="3" step="0.05"> s</span></label>
+    <label class="ctl" title="Low-frequency −3 dB point of the speakers (4th-order roll-off). Empty: from the speaker model. 0: flat to DC">Speaker roll-off <input type="number" id="hpin" min="0" max="200" step="1" placeholder="auto"> Hz</label>
+  </span>
+  <label class="ctl" title="Walls, floor and ceiling only: leave out desks, absorbers, windows and doors (compare with and without treatment, or with other tools)"><input type="checkbox" id="emptychk">Empty room</label>
+  <span class="cgroup" data-group="sim">
+    <button class="act" id="exportbtn" title="Download all paths as JSON (for tools/pra_check.py)">Export paths</button>
+  </span>
+</header>
+<div class="tabs simtabs">
+  <button data-atab="etc" class="on">Reflectogram</button>
+  <button data-atab="surf">Surfaces</button>
+  <button data-atab="room">Room &amp; RT60</button>
+  <span class="tabsep" aria-hidden="true"></span>
+  <button data-atab="resp">Response &amp; modes</button>
+  <button data-atab="seat">Seat map</button>
+</div>
+<main id="simmain">
+  <section id="tab-etc" class="stab">
+    <div class="etcmain">
+      <div id="chart"></div>
+      <div id="chartlegend" class="legendrow"></div>
+      <div id="pathtable"></div>
+    </div>
+    <aside class="etcside">
+      <div id="plan"></div>
+      <div id="pathinfo"></div>
+    </aside>
+  </section>
+  <section id="tab-surf" class="stab" hidden>
+    <div id="maplegend" class="legendrow"></div>
+    <div id="maps"></div>
+  </section>
+  <section id="tab-room" class="stab" hidden>
+    <div id="roomstats"></div>
+  </section>
+  <section id="tab-resp" class="stab" hidden>
+    <div class="etcmain">
+      <div id="rchart"></div>
+      <div id="rlegend" class="legendrow"></div>
+      <div id="modetable"></div>
+    </div>
+    <aside class="etcside">
+      <div class="sidehead"><span id="maptitle">Mode shape</span>
+        <label class="ctl" title="Height of the horizontal slice shown">at <input type="number" id="mapz" min="0" step="1"> cm</label></div>
+      <div id="modeplan"></div>
+      <div id="modelegend" class="legendrow"></div>
+      <div id="modeinfo"></div>
+    </aside>
+  </section>
+  <section id="tab-seat" class="stab" hidden>
+    <div class="etcmain">
+      <div class="seatctl">
+        <label class="ctl">Show <select id="metricsel">
+          <option value="std">Unevenness (standard deviation of level)</option>
+          <option value="level">Level at one frequency</option></select></label>
+        <span id="rangectl"><label class="ctl">from <input type="number" id="sf1" min="15" step="1"> to <input type="number" id="sf2" min="20" step="1"> Hz</label></span>
+        <span id="freqctl"><label class="ctl">at <input type="range" id="sfr" min="0" max="1000" step="1"> <span id="sfval"></span></label></span>
+        <label class="ctl">height <input type="number" id="seatz" min="0" step="1"> cm</label>
+      </div>
+      <div id="seatmap"></div>
+      <div id="seatlegend" class="legendrow"></div>
+    </div>
+    <aside class="etcside">
+      <div class="sidehead">Response at the probe point</div>
+      <div id="probechart"></div>
+      <div id="probeinfo"></div>
+    </aside>
+  </section>
+</main>
+<footer id="simstatus"></footer>
+<script src="js/geom.js"></script>
+<script src="js/model.js"></script>
+<script src="js/absorption.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/modes.js"></script>
+<script src="js/analyse.js"></script>
+<script src="js/simapp.js"></script>
+<script src="js/modesapp.js"></script>
+</body>
+</html>

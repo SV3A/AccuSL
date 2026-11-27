@@ -1,10 +1,9 @@
-// Simulation window UI: reflectogram, surface maps, room statistics.
+// Reflection simulation in the analysis window (analyse.html): reflectogram, surface maps, room statistics.
+// Project input, speaker/listener/empty-room controls and tabs are in analyse.js.
 (function (RA) {
   'use strict';
-  const G = RA.geom, M = RA.model, SIM = RA.sim;
+  const G = RA.geom, M = RA.model, SIM = RA.sim, SH = RA.analyse;
   const $ = (s) => document.querySelector(s);
-  const LS_KEY = 'roomplanner.project.v1';
-  const SIM_KEY = 'roomplanner.sim.v1';
   const SPK = ['#d0661c', '#2f6db5', '#8e44ad', '#16a085', '#c0392b', '#6d6d6d'];
   const ORDER_COL = ['#1f1f1f', '#d9480f', '#1971c2', '#2f9e44', '#ae3ec9', '#868e96', '#868e96'];
   const STYLE = {
@@ -20,17 +19,10 @@
 
   // ------------------------------------------------------------------ state
   const ST = {
-    project: null, json: '', src: '', sim: loadSim(), tab: 'etc',
+    project: null, json: '', sim: SH.sim,
     res: null, sc: null, selKey: null, hoverKey: null, maps: null, mapsKey: '', stats: null, ms: 0,
   };
-  function loadSim() {
-    let s = null;
-    try { s = JSON.parse(localStorage.getItem(SIM_KEY)); } catch (e) { s = null; }
-    const d = JSON.parse(JSON.stringify(SIM.DEFAULTS));
-    if (!s) return d;
-    return Object.assign(d, s, { mats: Object.assign(d.mats, s.mats || {}) });
-  }
-  function saveSim() { try { localStorage.setItem(SIM_KEY, JSON.stringify(ST.sim)); } catch (e) { /* storage unavailable */ } }
+  const saveSim = SH.saveSim;
 
   const pathKey = (p) => p.si + ':' + p.planes.map((pl) => pl.kind + (pl.kind === 'wall' ? pl.i : pl.kind === 'desk' ? pl.o.id : pl.kind === 'edge' || pl.kind === 'pane' || pl.kind === 'reveal' ? pl.name + (pl.reveal ? pl.a.x.toFixed(1) : '') : '')).join('>');
   const bandIdx = () => ST.sim.band;           // 0..6, or 7 = all bands
@@ -50,29 +42,11 @@
   };
   const findPath = (k) => (ST.res && k ? ST.res.paths.find((p) => pathKey(p) === k) : null);
 
-  // ------------------------------------------------------------------ project input
-  function setJSON(json, src) {
-    if (!json) return;
-    ST.src = src;
-    if (json === ST.json) { $('#srcinfo').textContent = '· ' + src; return; }
-    let p;
-    try { p = M.normalize(JSON.parse(json)); } catch (e) { return; }
-    ST.json = json;
-    ST.project = p;
-    $('#srcinfo').textContent = '· ' + src;
-    schedule();
+  // ------------------------------------------------------------------ input from the shell
+  function update(what) {
+    ST.project = SH.project; ST.json = SH.json;
+    if (what === 'spk' || what === 'show') renderAll(); else schedule();
   }
-  try { setJSON(localStorage.getItem(LS_KEY), 'autosaved project'); } catch (e) { /* no storage */ }
-  const target = location.protocol === 'file:' || location.origin === 'null' ? '*' : location.origin;
-  window.addEventListener('message', (e) => {
-    if (!window.opener || e.source !== window.opener) return;
-    if (e.data && e.data.type === 'roomplanner:project') setJSON(e.data.json, 'live from the planner');
-  });
-  window.addEventListener('storage', (e) => {
-    if (e.key === LS_KEY && e.newValue && !(window.opener && !window.opener.closed)) setJSON(e.newValue, 'autosaved project');
-  });
-  function hello() { if (window.opener && !window.opener.closed) try { window.opener.postMessage({ type: 'roomplanner:hello' }, target); } catch (e) { /* ignore */ } }
-  hello();
 
   // ------------------------------------------------------------------ compute
   let timer = 0;
@@ -100,32 +74,19 @@
     $('#ordsel').value = String(ST.sim.order);
     $('#tsel').value = String(ST.sim.tmax);
     $('#rsel').value = String(ST.sim.range);
-    $('#emptychk').checked = !!ST.sim.empty;
     $('#diffchk').checked = !!ST.sim.diffraction;
   }
   function syncControls() {
     document.querySelectorAll('#bands button').forEach((b) => b.classList.toggle('on', +b.dataset.band === bandIdx()));
-    const sp = speakers();
-    $('#spksel').innerHTML = `<option value="both">All speakers</option>` + sp.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
-    if (ST.sim.spk !== 'both' && !sp.some((s) => s.id === ST.sim.spk)) ST.sim.spk = 'both';
-    $('#spksel').value = ST.sim.spk;
-    const ls = listeners();
-    $('#lisctl').style.display = ls.length > 1 ? '' : 'none';
-    $('#lissel').innerHTML = ls.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('');
-    const L0 = ST.project && listener();
-    if (L0) $('#lissel').value = L0.id;
   }
   $('#bands').addEventListener('click', (e) => {
     const b = e.target.closest('[data-band]');
     if (!b) return;
     ST.sim.band = +b.dataset.band; saveSim(); renderAll();
   });
-  $('#spksel').addEventListener('change', (e) => { ST.sim.spk = e.target.value; saveSim(); renderAll(); });
-  $('#lissel').addEventListener('change', (e) => { ST.sim.lis = e.target.value; saveSim(); compute(); });
   $('#ordsel').addEventListener('change', (e) => { ST.sim.order = +e.target.value; saveSim(); compute(); });
   $('#tsel').addEventListener('change', (e) => { ST.sim.tmax = +e.target.value; saveSim(); compute(); });
   $('#diffchk').addEventListener('change', (e) => { ST.sim.diffraction = e.target.checked; saveSim(); compute(); });
-  $('#emptychk').addEventListener('change', (e) => { ST.sim.empty = e.target.checked; saveSim(); compute(); });
   $('#exportbtn').addEventListener('click', () => {
     const L0 = ST.project && listener();
     if (!ST.res || !L0) return;
@@ -138,20 +99,13 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   });
   $('#rsel').addEventListener('change', (e) => { ST.sim.range = +e.target.value; saveSim(); renderAll(); });
-  document.querySelector('.simtabs').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-stab]');
-    if (!b) return;
-    ST.tab = b.dataset.stab;
-    document.querySelectorAll('.simtabs button').forEach((x) => x.classList.toggle('on', x === b));
-    for (const t of ['etc', 'surf', 'room']) $('#tab-' + t).hidden = t !== ST.tab;
-    renderAll();
-  });
 
   function renderAll() {
+    if (!SH.active('sim')) return; // tab not showing: analyse.js calls update() when it is
     syncControls();
-    if (!ST.project) { $('#simstatus').textContent = 'No project yet. Open this window from the planner (Simulate).'; return; }
-    if (ST.tab === 'etc') { renderChart(); renderTable(); renderPlan(); renderInfo(); }
-    else if (ST.tab === 'surf') renderMaps();
+    if (!ST.project) { $('#simstatus').textContent = 'No project yet. Open this window from the planner (Analyse ↗).'; return; }
+    if (SH.tab === 'etc') { renderChart(); renderTable(); renderPlan(); renderInfo(); }
+    else if (SH.tab === 'surf') renderMaps();
     else renderRoom();
     renderStatus();
   }
@@ -556,11 +510,12 @@
     else m[t.dataset.mat] = t.value;
     saveSim();
     compute();
+    SH.changed('mats', 'sim'); // the mode damping uses the same materials
   });
 
   // ------------------------------------------------------------------ boot
   buildControls();
   new ResizeObserver(() => { if (ST.project) renderAll(); }).observe($('#simmain'));
   RA.simapp = { compute, state: ST, render: renderAll };
-  if (ST.project) compute(); else renderAll();
+  SH.register('sim', { update });
 })((window.RA = window.RA || {}));

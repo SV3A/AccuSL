@@ -1,0 +1,4 @@
+/* Analysis window: reflection simulation and room modes on one page (layout from sim.css and modes.css) */
+.cgroup { display: contents; }
+.cgroup[hidden] { display: none; }
+.tabsep { flex: 0 0 auto; width: 1px; align-self: stretch; margin: 8px 6px; background: var(--border); }

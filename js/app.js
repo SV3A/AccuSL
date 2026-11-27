@@ -1517,9 +1517,8 @@
     else if (a === 'save') saveFile();
     else if (a === 'open') $('#fileinput').click();
     else if (a === 'export') exportSVG();
-    else if (a === 'sim') openSim();
+    else if (a === 'analyse') openAnalyse();
     else if (a === 'view3d') open3d();
-    else if (a === 'modes') openModes();
     else if (a === 'example') { if (confirm('Replace the current project with the example room? You can undo this.')) setProject(M.defaultProject()); }
     else if (a === 'new') {
       if (confirm('Start a new project with an empty 400 × 300 cm room? You can undo this.')) {
@@ -1528,7 +1527,7 @@
     }
   });
 
-  // ------------------------------------------------------------------ companion windows (sim.html, view3d.html, modes.html)
+  // ------------------------------------------------------------------ companion windows (analyse.html, view3d.html)
   // A window asks for the project with a 'hello' message; afterwards every change is pushed to it.
   const peers = new Map(); // window -> last JSON sent
   const named = {};        // page -> window, to focus an open one instead of reloading it
@@ -1539,9 +1538,8 @@
     if (w && !w.closed) { w.focus(); postPeers(true); return; }
     named[page] = window.open(page, name);
   }
-  const openSim = () => openPeer('sim.html', 'roomsim');
+  const openAnalyse = () => openPeer('analyse.html', 'roomanalyse');
   const open3d = () => openPeer('view3d.html', 'room3d');
-  const openModes = () => openPeer('modes.html', 'roommodes');
   function postPeers(force) {
     const json = JSON.stringify(P());
     for (const [w, sent] of peers) {

@@ -1,4 +1,4 @@
-// 3D view of the room (three.js). Follows the planner live, like the simulation window.
+// 3D view of the room (three.js). Follows the planner live, like the analysis window.
 // World axes: plan x -> X, height z -> Y (up), plan y -> -Z. Units: metres (project is in cm).
 // A classic script (not a module), so the page also works when opened from file://, where browsers refuse
 // to load local files as modules. three.js itself is fetched from the CDN with dynamic import(), which is
@@ -1374,7 +1374,7 @@ function render() {
   labels.render(scene, camera);
 }
 
-// ------------------------------------------------------------------ project input (same protocol as sim.html)
+// ------------------------------------------------------------------ project input (same protocol as analyse.html)
 function setJSON(json, src) {
   if (!json) return;
   $('#srcinfo').textContent = '· ' + src;
