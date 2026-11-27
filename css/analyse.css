@@ -2,3 +2,15 @@
 .cgroup { display: contents; }
 .cgroup[hidden] { display: none; }
 .tabsep { flex: 0 0 auto; width: 1px; align-self: stretch; margin: 8px 6px; background: var(--border); }
+
+/* Text one step larger than in the planner (sim.css and modes.css sizes + about 1 px) */
+body { font-size: 14px; }
+input, select, button { font-size: 14px; }
+.simtitle { font-size: 15px; }
+.simtitle span, #simstatus, .legendrow, .bandtab, .note { font-size: 12.5px; }
+.ptab, .sub, #pathinfo, .mapcard .mt, .sidehead, #modeinfo, #probeinfo { font-size: 13px; }
+#roomstats h3 { font-size: 14px; }
+#simstatus { height: 26px; }
+/* Chart labels drawn by simapp.js and modesapp.js as SVG font-size attributes */
+#simmain svg text[font-size="11"] { font-size: 12px; }
+#simmain svg text[font-size="10.5"] { font-size: 11.5px; }

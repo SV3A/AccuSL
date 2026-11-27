@@ -436,7 +436,7 @@
       <span>${ST.sim.diffraction ? 'Shadows include sound bent round desk edges, room corners and window recesses (single-edge diffraction)' : 'Diffraction off: shadows are hard, as if sound were light'}</span>`;
   }
   function label(ctx, text, x, y) {
-    ctx.font = '10.5px Roboto, -apple-system, Segoe UI, Helvetica, Arial, sans-serif';
+    ctx.font = '11.5px Roboto, -apple-system, Segoe UI, Helvetica, Arial, sans-serif';
     ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.strokeText(text, x, y);
     ctx.fillStyle = '#fff'; ctx.fillText(text, x, y);
     ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff';
