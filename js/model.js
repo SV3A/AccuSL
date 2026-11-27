@@ -258,9 +258,9 @@
   M.wallName = (room, i) => (room.wallNames && room.wallNames[i]) || 'Wall ' + (i + 1);
 
   M.DEFAULT_SETTINGS = {
-    grid: true, axes: true, snapGrid: true, gridStep: 5, snapWalls: true, labels: true,
-    wallDims: true, liveDims: true, cones: true, refl: true, reflCeil: true, reflFloor: false,
-    reflLabels: true, images: false, hideCovered: false, hideOutside: false, triangle: true, direct: false,
+    grid: true, axes: true, snapGrid: true, gridStep: 5, snapWalls: true, labels: false,
+    wallDims: true, liveDims: true, cones: false, refl: false, reflCeil: false, reflFloor: false,
+    reflLabels: false, images: false, hideCovered: false, hideOutside: false, triangle: true, direct: false,
     pair: { a: '', b: '', l: '' },
   };
 
@@ -362,14 +362,14 @@
     o.y = s.y - F.y * (o.d / 2);
   };
 
-  // Based on the example drawing: 401 x 241 cm with a 72 cm deep niche.
+  // Example room: 400 x 300 cm, 250 cm high, with a stereo pair firing along +x towards the listener.
   M.defaultProject = () => {
     const p = M.normalize({
       name: 'Listening room',
       room: {
         height: 250,
-        vertices: [{ x: 0, y: 0 }, { x: 170, y: 0 }, { x: 170, y: 72 }, { x: 401, y: 72 }, { x: 401, y: 313 }, { x: 0, y: 313 }],
-        wallNames: ['Niche back', 'Niche side', 'Right wall', 'Front wall', 'Left wall', 'Rear wall'],
+        vertices: [{ x: 0, y: 0 }, { x: 400, y: 0 }, { x: 400, y: 300 }, { x: 0, y: 300 }],
+        wallNames: ['Right wall', 'Front wall', 'Left wall', 'Rear wall'],
       },
       objects: [],
     });
@@ -378,31 +378,14 @@
       p.objects.push(o);
       return o;
     };
-    const lis = add('listener', { name: 'Listener', x: 274.5, y: 192.5, z: 115, yaw: 0 });
-    const sl = add('speaker', { name: 'Speaker L', z: 100.4 });   // KH 120 II, acoustic centre at 117 cm
-    const sr = add('speaker', { name: 'Speaker R', z: 100.4 });
-    // Place sources, then aim at the listener.
-    for (const [s, y] of [[sl, 251.5], [sr, 133.5]]) {
-      s.yaw = 180;
-      s.x = 376.7 + s.d / 2;
-      s.y = y;
+    const lis = add('listener', { name: 'Listener', x: 245, y: 150, z: 115, yaw: 0 });
+    const sl = add('speaker', { name: 'Speaker L', x: 358.75, y: 215.68, z: 100.4, yaw: 180 });
+    const sr = add('speaker', { name: 'Speaker R', x: 358.75, y: 84.33, z: 100.4, yaw: 180 });
+    for (const s of [sl, sr]) {
+      const { x, y } = s;
       M.aimAt(s, lis);
+      Object.assign(s, { x, y }); // keep the given centre; only the facing changes
     }
-    const panel = (name, wall, t, w) => {
-      const o = add('panel', { name, w, d: 10, h: 120, z: 60 });
-      Object.assign(o, M.wallPlacement(p.room, wall, t, o));
-      return o;
-    };
-    // Side walls: centre 85 cm from front, i.e. 52..118 cm.
-    panel('Side panel L', 4, (401 - 316) / 401, 66);
-    panel('Side panel R', 2, (316 - 170) / 231, 66);
-    panel('Front panel', 3, 0.5, 66);
-    panel('Rear panel', 5, 1 - (192.5 / 313), 120);
-    for (const [name, i] of [['Trap front L', 4], ['Trap front R', 3], ['Trap rear L', 5], ['Trap niche', 0]]) {
-      const o = add('trap', { name, w: 30, d: 30, h: 200, z: 0 });
-      Object.assign(o, M.cornerPlacement(p.room, i, o));
-    }
-    add('cloud', { name: 'Cloud', x: 311, y: 192.5, w: 120, d: 120, h: 8, z: 232 });
     p.settings.pair = { a: sl.id, b: sr.id, l: lis.id };
     return p;
   };

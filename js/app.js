@@ -1077,7 +1077,7 @@
           <table class="kv"><tr><td class="l">Project name</td><td class="in" style="width:160px"><input type="text" data-k="pname"></td></tr>
           <tr><td class="l">Ceiling height</td><td class="in">${numIn('rh')}</td><td class="u">cm</td></tr></table>
           <p class="note">Pick a tool in the toolbar and click in the drawing to add objects. Click an object, or its row on the left, to edit its dimensions, height and orientation. All values are in centimetres and degrees; facing 0° points along +x, counter-clockwise.</p>
-          <div class="btns"><button data-act="selroom">Edit room</button></div>`;
+          <div class="btns"><button data-act="selroom">Edit room</button><button data-act="example">Load example room</button></div>`;
       } else {
         const fields = (M.FIELDS[o.type] || []).filter((f) => (o.type === 'opening'
           ? (['open', 'swing', 'flip'].includes(f.k) ? o.kind === 'door' : f.k === 'recess' ? o.kind !== 'door' : f.k === 'd' ? o.kind !== 'door' && o.recess !== false : true)
@@ -1365,6 +1365,7 @@
     else if (act === 'dup') duplicate();
     else if (act === 'mirror') mirrorCopy();
     else if (act === 'selroom') select('room');
+    else if (act === 'example') loadExample();
     else if (act === 'aim' && o) { M.aimAt(o, listenerFor()); commit(); changed(); }
     else if (act === 'spkall' && o) {
       const m = M.SPEAKERS.find((x) => x.name === o.model);
@@ -1573,13 +1574,16 @@
     else if (a === 'export') exportSVG();
     else if (a === 'analyse') openAnalyse();
     else if (a === 'view3d') open3d();
-    else if (a === 'example') { if (confirm('Replace the current project with the example room? You can undo this.')) setProject(M.defaultProject()); }
     else if (a === 'new') {
       if (confirm('Start a new project with an empty 400 × 300 cm room? You can undo this.')) {
         setProject({ name: 'Room plan', room: { height: 250, vertices: [{ x: 0, y: 0 }, { x: 400, y: 0 }, { x: 400, y: 300 }, { x: 0, y: 300 }] }, objects: [] });
       }
     }
   });
+
+  function loadExample() {
+    if (confirm('Replace the current project with the example room? You can undo this.')) setProject(M.defaultProject());
+  }
 
   // ------------------------------------------------------------------ companion windows (analyse.html, view3d.html)
   // A window asks for the project with a 'hello' message; afterwards every change is pushed to it.
