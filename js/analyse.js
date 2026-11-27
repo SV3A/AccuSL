@@ -11,12 +11,13 @@
   const GROUP = { etc: 'sim', surf: 'sim', room: 'sim', resp: 'modes', seat: 'modes' };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-  // Simulation settings (materials, speaker, listener, empty room, ...) are shared by both views.
+  // Simulation settings (speaker, listener, empty room, ...) are shared by both views. Surface materials are
+  // part of the project (on its room); a 'mats' entry left in older saved settings is not used here, and
+  // the planner moves it onto the autosaved project once (adoptSimMaterials in app.js).
   function loadSim() {
     let s = null;
     try { s = JSON.parse(localStorage.getItem(SIM_KEY)); } catch (e) { s = null; }
-    const d = JSON.parse(JSON.stringify(SIM.DEFAULTS));
-    return s ? Object.assign(d, s, { mats: Object.assign(d.mats, s.mats || {}) }) : d;
+    return Object.assign(JSON.parse(JSON.stringify(SIM.DEFAULTS)), s || {});
   }
   function initialTab() {
     const h = location.hash.slice(1);
@@ -38,7 +39,7 @@
     active: (group) => GROUP[S.tab] === group,
     saveSim() { try { localStorage.setItem(SIM_KEY, JSON.stringify(sh.sim)); } catch (e) { /* storage unavailable */ } },
     register(group, view) { views[group] = view; },
-    // Something changed that a view depends on ('project', 'spk', 'lis', 'empty', 'mats').
+    // Something changed that a view depends on ('project', 'spk', 'lis', 'empty').
     // `from` is the group that made the change and has already handled it.
     changed(what, from) {
       for (const g of Object.keys(views)) {

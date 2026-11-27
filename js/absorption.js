@@ -22,7 +22,21 @@
     [15, [0.60, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95]],
     [20, [0.80, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95]],
   ];
-  AB.CARPET = [0.02, 0.06, 0.14, 0.37, 0.60, 0.65, 0.65]; // carpet on concrete, for rugs without σ
+  // Room surfaces (walls, floor, ceiling, window glass, doors): energy absorption per octave band
+  // (typical published values). Chosen per surface on the room in the planner; used by the simulation and the room modes.
+  AB.MATERIALS = {
+    drywall: { name: 'Drywall on studs', a: [0.29, 0.10, 0.05, 0.04, 0.07, 0.09, 0.09] },
+    plaster: { name: 'Plaster / painted concrete', a: [0.01, 0.01, 0.02, 0.02, 0.02, 0.03, 0.03] },
+    brick: { name: 'Brick, unpainted', a: [0.03, 0.03, 0.03, 0.04, 0.05, 0.07, 0.07] },
+    woodpanel: { name: 'Wood panelling', a: [0.28, 0.22, 0.17, 0.09, 0.10, 0.11, 0.11] },
+    glass: { name: 'Window glass', a: [0.35, 0.25, 0.18, 0.12, 0.07, 0.04, 0.04] },
+    curtain: { name: 'Heavy curtain, gathered', a: [0.14, 0.35, 0.55, 0.72, 0.70, 0.65, 0.65] },
+    woodfloor: { name: 'Wood floor', a: [0.15, 0.11, 0.10, 0.07, 0.06, 0.07, 0.07] },
+    tiles: { name: 'Tiles / concrete floor', a: [0.01, 0.01, 0.015, 0.02, 0.02, 0.02, 0.02] },
+    carpet: { name: 'Carpet on concrete', a: [0.02, 0.06, 0.14, 0.37, 0.60, 0.65, 0.65] },
+    acoustictile: { name: 'Suspended acoustic tiles', a: [0.50, 0.70, 0.60, 0.70, 0.70, 0.50, 0.50] },
+    door: { name: 'Wooden door', a: [0.14, 0.10, 0.06, 0.08, 0.10, 0.10, 0.10] },
+  };  AB.CARPET = [0.02, 0.06, 0.14, 0.37, 0.60, 0.65, 0.65]; // carpet on concrete, for rugs without σ
   const lerp = (a, b, t) => a + (b - a) * t;
   AB.typical = (t) => {
     if (t <= POROUS[0][0]) return POROUS[0][1].map((a) => (a * Math.max(0, t)) / POROUS[0][0]);

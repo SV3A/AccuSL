@@ -323,7 +323,7 @@
     const sc = ST.sc;
     if (!sc) return;
     const sp = chosenSpeakers();
-    const key = ST.json + '|' + bandIdx() + '|' + sp.map((s) => s.id).join(',') + '|' + JSON.stringify(ST.sim.mats) + '|' + !!ST.sim.diffraction + '|' + !!ST.sim.empty;
+    const key = ST.json + '|' + bandIdx() + '|' + sp.map((s) => s.id).join(',') + '|' + !!ST.sim.diffraction + '|' + !!ST.sim.empty;
     if (ST.mapsKey !== key) {
       ST.maps = SIM.surfaceMaps(sc, sp, bandIdx() >= NB ? -1 : bandIdx(), 5);
       ST.mapsKey = key;
@@ -446,8 +446,7 @@
   function renderRoom() {
     const st = ST.stats, sc = ST.sc;
     if (!st) return;
-    const mats = ST.sim.mats;
-    const opt = (sel) => Object.entries(SIM.MATERIALS).map(([k, m]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${esc(m.name)}</option>`).join('');
+    const mats = sc.mats;
     const bandHead = SIM.BAND_LABELS.map((l) => `<th class="n">${l}</th>`).join('');
     const aRow = (a) => a.map((x) => `<td class="n">${fmt(x, 2)}</td>`).join('');
     const surfRows = st.surfaces.map((s) => {
@@ -457,9 +456,8 @@
         const what = !pl ? 'open (absorbs all)' : pl.mat === 'wall' ? 'as its wall' : SIM.MATERIALS[pl.mat].name;
         return `<tr><td>${esc(s.name)}</td><td class="n">${fmt(s.area, 2)}</td><td class="note">${esc(what)}</td>${aRow(s.alpha)}</tr>`;
       }
-      const key = pl.kind === 'wall' ? (mats.wall[pl.i] || mats.wallDefault) : pl.kind === 'floor' ? mats.floor : mats.ceiling;
-      const sel = pl.kind === 'wall' ? `data-mat="wall" data-i="${pl.i}"` : `data-mat="${pl.kind}"`;
-      return `<tr><td>${esc(s.name)}</td><td class="n">${fmt(s.area, 1)}</td><td><select ${sel}>${opt(key)}</select></td>${aRow(s.alpha)}</tr>`;
+      const key = SIM.materialOf(mats, pl).key;
+      return `<tr><td>${esc(s.name)}</td><td class="n">${fmt(s.area, 1)}</td><td>${esc(SIM.MATERIALS[key].name)}</td>${aRow(s.alpha)}</tr>`;
     }).join('');
     const absRows = st.absorbers.map((a) => `<tr><td>${esc(a.o.name)}</td><td class="n">${fmt(a.area, 2)}</td><td>${esc(RA.absorption.describe(a.info))}</td>${aRow(a.alpha)}</tr>`).join('');
     const tol = (f, t) => (f >= 200 && f <= 4000 ? (Math.abs(t - st.tm) <= 0.05 ? 'ok' : 'bad') : '');
@@ -469,7 +467,7 @@
         <div>Floor area ${fmt(st.floorArea, 2)} m² · volume ${fmt(st.vol, 1)} m³ · total surface ${fmt(st.S, 1)} m²</div></div>
       <div class="sec"><h3>Surfaces</h3>
         <table class="ptab"><thead><tr><th>Surface</th><th class="n">Area m²</th><th>Material</th>${bandHead}</tr></thead><tbody>${surfRows}</tbody></table>
-        <p class="note">Areas exclude the parts covered by absorbers. Desk tops are treated as reflecting wood. Materials are stored with this window, not in the project file.</p></div>
+        <p class="note">Areas exclude the parts covered by absorbers. Desk tops are treated as reflecting wood. Materials are part of the project: set them in the planner (select the room, <i>Surface materials</i>).</p></div>
       <div class="sec"><h3>Absorbers (objects marked Absorbs)</h3>
         <table class="ptab"><thead><tr><th>Object</th><th class="n">Exposed m²</th><th>Model</th>${bandHead}</tr></thead><tbody>${absRows || '<tr><td colspan="10" class="empty">None.</td></tr>'}</tbody></table>
         <p class="note">Absorbers with a flow resistivity are computed from it (Miki model, layer on a hard surface, random incidence); the others use typical values for mineral wool or foam by thickness. Panels use their depth as thickness, clouds and rugs their height, corner traps their depth across the corner. A sound path passing through an absorber loses √(1−α) of its energy per pass, so a reflection off the wall behind a panel loses (1−α).</p></div>
@@ -502,16 +500,6 @@
     return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="max-width:100%;margin-top:10px" font-family="Roboto, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">${g.join('')}</svg>
       <div class="legendrow"><span><i style="background:#6557d2"></i>Eyring</span><span><i style="background:#9b8bbf"></i>Sabine</span><span><i style="background:#2e7d32;opacity:.4;height:8px"></i>EBU target ±0.05 s</span><span>RT60 in seconds per octave band (Hz)</span></div>`;
   }
-  $('#roomstats').addEventListener('change', (e) => {
-    const t = e.target.closest('select[data-mat]');
-    if (!t) return;
-    const m = ST.sim.mats;
-    if (t.dataset.mat === 'wall') m.wall[t.dataset.i] = t.value;
-    else m[t.dataset.mat] = t.value;
-    saveSim();
-    compute();
-    SH.changed('mats', 'sim'); // the mode damping uses the same materials
-  });
 
   // ------------------------------------------------------------------ boot
   buildControls();

@@ -8,7 +8,8 @@ Reads either
   * a planner project (.json saved with "Save"), or
   * a simulation export (.json from "Export paths" in the analysis window),
 builds the same room in pyroomacoustics (polygon floor plan extruded to the ceiling height,
-octave-band wall/floor/ceiling materials, air absorption), puts a source at each speaker's
+octave-band wall/floor/ceiling materials as set on the room in the planner, unless --walls,
+--wall, --floor or --ceiling override them; air absorption), puts a source at each speaker's
 acoustic centre and a microphone at the listener's ear, and lists the image sources that
 reach the ear: delay after the direct sound and level per octave band.
 
@@ -113,7 +114,18 @@ def load_scene(project: dict, listener_id: str | None) -> Scene:
         speakers=spk,
         ear=np.array([L["x"], L["y"], L.get("z", 115)]) / 100.0,
         listener_name=L.get("name", "Listener"),
+        mats=room_mats(room),
     )
+
+
+def room_mats(room: dict) -> dict:
+    """Surface materials stored on the project's room (wallMats per wall, floorMat, ceilingMat), as SIM.roomMats does."""
+    return {
+        "wallDefault": "drywall",
+        "floor": room.get("floorMat") or "woodfloor",
+        "ceiling": room.get("ceilingMat") or "drywall",
+        "wall": {str(i): k for i, k in enumerate(room.get("wallMats") or []) if k},
+    }
 
 
 def material_for(scene: Scene, kind: str, i: int | None = None) -> tuple[str, list[float]]:

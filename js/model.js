@@ -280,6 +280,10 @@
     project.room = project.room || { vertices: [], height: 250 };
     project.room.height = project.room.height || 250;
     project.room.wallNames = project.room.wallNames || [];
+    // Surface materials (keys of RA.absorption.MATERIALS); a wall without one is drywall.
+    project.room.wallMats = project.room.wallMats || [];
+    project.room.floorMat = project.room.floorMat || 'woodfloor';
+    project.room.ceilingMat = project.room.ceilingMat || 'drywall';
     project.objects = project.objects || [];
     project.settings = Object.assign({}, M.DEFAULT_SETTINGS, project.settings || {});
     project.settings.pair = Object.assign({ a: '', b: '', l: '' }, project.settings.pair || {});

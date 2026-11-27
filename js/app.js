@@ -415,6 +415,7 @@
         if (G.dist(m, w) < 7 / k) {
           V.splice(i + 1, 0, { x: m.x, y: m.y });
           p.room.wallNames.splice(i + 1, 0, '');
+          p.room.wallMats.splice(i + 1, 0, p.room.wallMats[i] || ''); // the new wall is part of the one it splits
           S.selVertex = i + 1;
           S.drag = { kind: 'vertex', i: i + 1, moved: true, start: w, base: { x: m.x, y: m.y } };
           S.rebuild = true;
@@ -501,6 +502,7 @@
     }
     P().room.vertices = pts.map((p) => ({ x: p.x, y: p.y }));
     P().room.wallNames = [];
+    P().room.wallMats = [];
     commit();
     setTool('select');
     select('room');
@@ -853,6 +855,7 @@
       if (S.selVertex >= 0 && p.room.vertices.length > 3) {
         p.room.vertices.splice(S.selVertex, 1);
         p.room.wallNames.splice(S.selVertex, 1);
+        p.room.wallMats.splice(S.selVertex, 1);
         S.selVertex = -1; S.rebuild = true;
         commit(); changed();
       }
@@ -1039,6 +1042,12 @@
           <table class="vt"><tr><th>#</th><th>X</th><th>Y</th><th></th></tr>${rows}</table>
           <p class="note">Corners accept expressions such as <code>401-52</code>. Drag square handles in the drawing; click a ⊕ midpoint to insert a corner; Delete removes the active corner. Wall names under each corner are for the wall to the next corner.</p>
         </div>
+        <div class="sec"><h3>Surface materials</h3>
+          <table class="kv">${V.map((v, i) => matRow(M.wallName(p.room, i), 'w' + i, p.room.wallMats[i] || 'drywall')).join('')}
+            ${matRow('Floor', 'floor', p.room.floorMat)}${matRow('Ceiling', 'ceiling', p.room.ceilingMat)}</table>
+          <div class="inline" style="margin-top:6px"><span class="note" style="margin:0">All walls</span><select data-mat="all"><option value="">Choose…</option>${matOpts('')}</select></div>
+          <p class="note">Absorption per octave band of the bare surfaces, used by the simulation and the room modes (Analyse ↗); the Room &amp; RT60 tab there shows the values. Window glass and doors have their own; a window recess's reveals take its wall's material.</p>
+        </div>
         <div class="sec"><h3>Replace with rectangle</h3>
           <div class="inline"><input type="text" class="num" id="rw" value="400"> × <input type="text" class="num" id="rd" value="300"> cm <button data-act="rect">Apply</button></div>
         </div>`;
@@ -1102,6 +1111,23 @@
       `<td>${n > 3 ? `<button class="x" data-delp="${i}" title="Remove corner">×</button>` : ''}</td></tr>`).join('');
     return `<div class="sec"><h3>Corners</h3><table class="vt"><tr><th>#</th><th>X</th><th>Y</th><th></th></tr>${rows}</table>
       <p class="note">Room coordinates in cm; expressions work. In the drawing, drag the square handles, click a ⊕ midpoint to add a corner, and press Delete to remove the active one. Shift while dragging moves a corner straight.</p></div>`;
+  }
+
+  // Room surface materials: options for the selects in the room's properties.
+  const matOpts = (sel) => Object.entries(RA.absorption.MATERIALS).map(([k, m]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${R.esc(m.name)}</option>`).join('');
+  const matRow = (label, key, sel) => `<tr><td class="l">${R.esc(label)}</td><td class="in" style="width:190px"><select data-mat="${key}">${matOpts(sel)}</select></td></tr>`;
+  // Until the analysis window was merged, the surface materials were kept with the simulation window
+  // (roomplanner.sim.v1), not in the project. Move them onto the autosaved project once, at start-up.
+  function adoptSimMaterials(raw) {
+    if (!raw || !raw.room || raw.room.floorMat !== undefined) return;
+    let s = null;
+    try { s = JSON.parse(localStorage.getItem('roomplanner.sim.v1')); } catch (e) { s = null; }
+    const m = s && s.mats;
+    if (!m) return;
+    const known = (k) => (k && RA.absorption.MATERIALS[k] ? k : '');
+    raw.room.wallMats = (raw.room.vertices || []).map((v, i) => known((m.wall && m.wall[i]) || m.wallDefault));
+    if (known(m.floor)) raw.room.floorMat = m.floor;
+    if (known(m.ceiling)) raw.room.ceilingMat = m.ceiling;
   }
 
   function getField(o, k) {
@@ -1244,6 +1270,15 @@
 
   $('#pane-object').addEventListener('change', (e) => {
     const t = e.target;
+    if (t.dataset.mat !== undefined) { // room surface materials
+      const r = P().room, k = t.dataset.mat, v = t.value;
+      if (k === 'floor') r.floorMat = v;
+      else if (k === 'ceiling') r.ceilingMat = v;
+      else if (k === 'all') { if (!v) return; r.wallMats = r.vertices.map(() => v); S.rebuild = true; }
+      else r.wallMats[+k.slice(1)] = v;
+      commit(); changed();
+      return;
+    }
     if (t.dataset.spkmodel !== undefined) {
       const o = selObj(), m = M.SPEAKERS[+t.value];
       if (!o || !m || t.value === '') return;
@@ -1302,6 +1337,7 @@
       if (p.room.vertices.length > 3) {
         p.room.vertices.splice(i, 1);
         p.room.wallNames.splice(i, 1);
+        p.room.wallMats.splice(i, 1);
         S.selVertex = -1; S.rebuild = true;
         commit(); changed();
       }
@@ -1324,6 +1360,7 @@
       if (!w || !d) return;
       p.room.vertices = [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: d }, { x: 0, y: d }];
       p.room.wallNames = [];
+      p.room.wallMats = [];
       S.rebuild = true;
       commit(); changed(); fit();
     }
@@ -1599,6 +1636,7 @@
   buildToolbar();
   let initial = null;
   try { const s = localStorage.getItem(LS_KEY); if (s) initial = JSON.parse(s); } catch (e) { initial = null; }
+  adoptSimMaterials(initial);
   S.project = M.normalize(initial && initial.room ? initial : M.defaultProject());
   buildViewPane();
   commit();

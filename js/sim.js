@@ -13,26 +13,14 @@
   SIM.BAND_LABELS = ['125', '250', '500', '1k', '2k', '4k', '8k'];
   const NB = SIM.BANDS.length;
 
-  // Energy absorption coefficients per octave band (typical published values).
-  SIM.MATERIALS = {
-    drywall: { name: 'Drywall on studs', a: [0.29, 0.10, 0.05, 0.04, 0.07, 0.09, 0.09] },
-    plaster: { name: 'Plaster / painted concrete', a: [0.01, 0.01, 0.02, 0.02, 0.02, 0.03, 0.03] },
-    brick: { name: 'Brick, unpainted', a: [0.03, 0.03, 0.03, 0.04, 0.05, 0.07, 0.07] },
-    woodpanel: { name: 'Wood panelling', a: [0.28, 0.22, 0.17, 0.09, 0.10, 0.11, 0.11] },
-    glass: { name: 'Window glass', a: [0.35, 0.25, 0.18, 0.12, 0.07, 0.04, 0.04] },
-    curtain: { name: 'Heavy curtain, gathered', a: [0.14, 0.35, 0.55, 0.72, 0.70, 0.65, 0.65] },
-    woodfloor: { name: 'Wood floor', a: [0.15, 0.11, 0.10, 0.07, 0.06, 0.07, 0.07] },
-    tiles: { name: 'Tiles / concrete floor', a: [0.01, 0.01, 0.015, 0.02, 0.02, 0.02, 0.02] },
-    carpet: { name: 'Carpet on concrete', a: [0.02, 0.06, 0.14, 0.37, 0.60, 0.65, 0.65] },
-    acoustictile: { name: 'Suspended acoustic tiles', a: [0.50, 0.70, 0.60, 0.70, 0.70, 0.50, 0.50] },
-    door: { name: 'Wooden door', a: [0.14, 0.10, 0.06, 0.08, 0.10, 0.10, 0.10] },
-  };
+  SIM.MATERIALS = RA.absorption.MATERIALS; // room surfaces, in absorption.js (the planner offers them on the room)
+
   SIM.DESK_TOP = 4; // cm, thickness of a desk top as an obstacle
   SIM.DESK = [0.10, 0.07, 0.06, 0.06, 0.06, 0.06, 0.06]; // desk top (wood / laminate)
   // Air absorption at 20 °C, 50 % RH, dB per metre.
   SIM.AIR = [0.0004, 0.0013, 0.0027, 0.0047, 0.0099, 0.0297, 0.105];
 
-  SIM.DEFAULTS = { diffraction: true, order: 3, band: 4, spk: 'both', tmax: 60, range: 40, mats: { wall: {}, wallDefault: 'drywall', floor: 'woodfloor', ceiling: 'drywall' } };
+  SIM.DEFAULTS = { diffraction: true, order: 3, band: 4, spk: 'both', tmax: 60, range: 40 };
 
   const lerp = (a, b, t) => a + (b - a) * t;
   const interp = (pts, x) => {
@@ -79,8 +67,15 @@
   };
 
   // ------------------------------------------------------------------ scene
-  SIM.materialOf = (sim, plane) => {
-    const mats = sim.mats || SIM.DEFAULTS.mats;
+  // Surface materials of a room (stored on the project's room: wallMats per wall, floorMat, ceilingMat),
+  // in the form the exports and tools/pra_check.py use: { wall: { index: key }, wallDefault, floor, ceiling }.
+  SIM.roomMats = (room) => ({
+    wall: Object.fromEntries((room.wallMats || []).map((k, i) => [i, k]).filter(([, k]) => k)),
+    wallDefault: 'drywall',
+    floor: room.floorMat || 'woodfloor',
+    ceiling: room.ceilingMat || 'drywall',
+  });
+  SIM.materialOf = (mats, plane) => {
     let key;
     if (plane.kind === 'wall') key = (mats.wall && mats.wall[plane.i]) || mats.wallDefault || 'drywall';
     else if (plane.kind === 'floor') key = mats.floor || 'woodfloor';
@@ -130,7 +125,8 @@
         openings.push(hole);
       }
     }
-    for (const pl of planes) pl.alpha = SIM.materialOf(sim, pl).a;
+    const mats = SIM.roomMats(room);
+    for (const pl of planes) pl.alpha = SIM.materialOf(mats, pl).a;
     // A desk is a table: only its top blocks sound (legs are ignored), so there is open air below it.
     const occluders = planes.filter((pl) => pl.kind === 'desk').map((pl) => ({ plane: pl, poly: pl.poly, z0: Math.max(pl.o.z, pl.z - SIM.DESK_TOP), z1: pl.z }));
     const absorbers = empty ? [] : P.objects
@@ -139,7 +135,7 @@
         const info = AB.forObject(o, room), alpha = info.a;
         return { o, info, poly: M.footprint(o), z0: o.z, z1: o.z + o.h, alpha, tdb: alpha.map((a) => 5 * Math.log10(Math.max(1e-6, 1 - a))) };
       });
-    const sc = { P, room, V, H, n, N, planes, occluders, absorbers, empty, openings, diffraction: !!(sim && sim.diffraction), edges: [] };
+    const sc = { P, room, V, H, n, N, planes, mats, occluders, absorbers, empty, openings, diffraction: !!(sim && sim.diffraction), edges: [] };
     if (sc.diffraction) sc.edges = SIM.edges(sc);
     return sc;
   };
@@ -394,7 +390,7 @@
     format: 'roomplanner.sim-paths.v1',
     note: 'Levels in dB re the direct sound of the same speaker. dir_rel_db is the speaker directivity part of db (leaving direction vs. direction to the ear); db - dir_rel_db is the purely geometric level.',
     project: P,
-    settings: { order: sim.order, tmax: sim.tmax, empty: !!sim.empty, diffraction: !!sim.diffraction, mats: sim.mats, listener: L.id },
+    settings: { order: sim.order, tmax: sim.tmax, empty: !!sim.empty, diffraction: !!sim.diffraction, mats: sc.mats, listener: L.id },
     bands: SIM.BANDS,
     air_db_per_m: SIM.AIR,
     materials: Object.fromEntries(Object.entries(SIM.MATERIALS).map(([k, m]) => [k, m.a])),

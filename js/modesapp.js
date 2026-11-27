@@ -78,7 +78,7 @@
       ST.planKey = key;
       ST.planMs = performance.now() - t1;
     }
-    ST.sc = SIM.scene(P, { mats: ST.sim.mats, empty: !!ST.sim.empty }); // empty: walls, floor and ceiling only
+    ST.sc = SIM.scene(P, { empty: !!ST.sim.empty }); // empty: walls, floor and ceiling only
     ST.st = SIM.roomStats(ST.sc);
     const damp = ST.set.damp === 'fixed' ? { kind: 'fixed', t60: +ST.set.t60 || 0.3 } : { kind: 'mat', loss: MO.lossModel(ST.st, ST.sc) };
     ST.M3 = MO.modes3D(ST.plan, P.room.height, flim, damp);
