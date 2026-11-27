@@ -443,12 +443,18 @@
       if (pv && pv.mouse) {
         if (pv.tool === 'shape' && pv.rect) {
           const a = pv.rect, b = pv.mouse;
-          const q = [a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }];
-          o.push(`<polygon points="${pts(q)}" fill="${COL.sel}" fill-opacity="0.06" stroke="${COL.sel}" stroke-width="1.2" stroke-dasharray="5 3"/>`);
+          const style = `fill="${COL.sel}" fill-opacity="0.06" stroke="${COL.sel}" stroke-width="1.2" stroke-dasharray="5 3"`;
+          if (pv.mode === 'ellipse') {
+            const A = T(a), B = T(b);
+            o.push(`<ellipse cx="${f((A.x + B.x) / 2)}" cy="${f((A.y + B.y) / 2)}" rx="${f(Math.abs(B.x - A.x) / 2)}" ry="${f(Math.abs(B.y - A.y) / 2)}" ${style}/>`);
+          } else {
+            const q = [a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }];
+            o.push(`<polygon points="${pts(q)}" ${style}/>`);
+          }
           const m = T({ x: (a.x + b.x) / 2, y: Math.max(a.y, b.y) });
           o.push(`<g ${FONT}>${txt(m.x, m.y - 6, fmt(Math.abs(b.x - a.x)) + ' × ' + fmt(Math.abs(b.y - a.y)) + ' cm', { size: 11.5, color: COL.sel })}</g>`);
         }
-        if (pv.tool === 'outline' && pv.pts.length) {
+        if (pv.tool === 'shape' && pv.mode === 'polygon' && pv.pts.length) {
           const all = pv.pts.concat([pv.mouse]);
           o.push(`<polyline points="${pts(all)}" fill="none" stroke="${COL.sel}" stroke-width="1.2" stroke-dasharray="6 4"/>`);
           const lg = [];

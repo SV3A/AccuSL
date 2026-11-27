@@ -8,7 +8,7 @@
   const fmt = R.fmt;
 
   const S = (RA.state = {
-    project: null, sel: null, selVertex: -1, tool: 'select',
+    project: null, sel: null, selVertex: -1, tool: 'select', shapeMode: 'rect',
     view: { cx: 200, cy: 150, k: 2 }, W: 800, H: 600,
     drag: null, hover: null, preview: { tool: null, pts: [], mouse: null }, snap: null, hl: null,
     an: null, stack: [], idx: -1, space: false, tab: 'object', dirty: true, rebuild: true,
@@ -40,9 +40,7 @@
     { id: 'rug', label: 'Rug', key: 'u', icon: ic('<rect x="3.5" y="7" width="21" height="14" fill="rgba(140,110,180,.1)" stroke="#9b8bbf" stroke-dasharray="2.4 2"/>'),
       hint: 'Click to place a rug (absorbs floor reflections).' },
     { id: 'shape', label: 'Shape', key: 'b', icon: ic('<rect x="4" y="7" width="13" height="10" fill="#efefef"/><ellipse cx="18.5" cy="17.5" rx="6" ry="5" fill="#e7eef8" stroke="#3d6aa3"/>'),
-      hint: 'Drag to draw a rectangle, or click for a default size. Pick a preset (screen, sofa, keyboard…) in the properties.' },
-    { id: 'outline', label: 'Outline', key: 'o', icon: ic('<path d="M5 20 9 6l8 3 6-3-2 13-9 3z" fill="#efefef"/>'),
-      hint: 'Click points to draw any outline. Click the first point, double-click or press Enter to finish. Shift: 45° steps. Esc cancels.' },
+      hint: '' }, // see SHAPE_MODES
     { sep: true },
     { id: 'dim', label: 'Distance', key: 'd', icon: ic('<path d="M5 21 23 7"/><path d="M3.2 18.6l3.6 4.8M21.2 4.6l3.6 4.8"/><circle cx="5" cy="21" r="1.8" fill="#1565c0" stroke="none"/><circle cx="23" cy="7" r="1.8" fill="#1565c0" stroke="none"/>'),
       hint: 'Click two points to measure. Snaps to corners, sources and walls (and stays attached), and to the perpendicular foot on nearby lines. Shift: straight sideways or up/down, stopping at walls.' },
@@ -50,6 +48,35 @@
       hint: 'Click three points: first arm, vertex, second arm. Shift: straight sideways or up/down from the previous point.' },
   ];
 
+  // The Shape tool draws one of these; the buttons float at the top of the drawing, B cycles through them.
+  const SHAPE_MODES = [
+    { id: 'rect', label: 'Rect', hint: 'Drag to draw a rectangle, or click for a default size. Pick a preset (screen, sofa, keyboard…) in the properties.' },
+    { id: 'ellipse', label: 'Ellipse', hint: 'Drag to draw an ellipse, or click for a default size.' },
+    { id: 'polygon', label: 'Polygon', hint: 'Click points to draw any outline. Click the first point, double-click or press Enter to finish. Shift: 45° steps. Esc cancels.' },
+  ];
+  const drawingPoly = () => S.tool === 'shape' && S.shapeMode === 'polygon';
+  const toolOpts = document.createElement('div');
+  toolOpts.id = 'toolopts';
+  toolOpts.hidden = true;
+  viewEl.appendChild(toolOpts);
+  function renderToolOpts() {
+    const el = toolOpts;
+    el.hidden = S.tool !== 'shape';
+    el.innerHTML = S.tool !== 'shape' ? '' : SHAPE_MODES.map((m) => `<button data-shapemode="${m.id}"${m.id === S.shapeMode ? ' class="on"' : ''}>${m.label}</button>`).join('');
+    const t = TOOLS.find((x) => x.id === S.tool);
+    $('#hint').textContent = S.tool === 'shape' ? SHAPE_MODES.find((m) => m.id === S.shapeMode).hint : t ? t.hint : '';
+  }
+  function setShapeMode(id) {
+    S.shapeMode = id;
+    S.preview = { tool: 'shape', mode: id, pts: [], mouse: S.preview.mouse };
+    S.align = null;
+    renderToolOpts();
+    req();
+  }
+  toolOpts.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-shapemode]');
+    if (b) setShapeMode(b.dataset.shapemode);
+  });
   function buildToolbar() {
     $('#tools').innerHTML = TOOLS.map((t) =>
       t.sep ? '<div class="tsep"></div>' : `<button class="tool" data-tool="${t.id}" title="${t.label} (${t.key.toUpperCase()})">${t.icon}<span>${t.label}</span></button>`
@@ -61,13 +88,12 @@
   }
   function setTool(id) {
     S.tool = id;
-    S.preview = { tool: id, pts: [], mouse: null };
+    S.preview = { tool: id, mode: S.shapeMode, pts: [], mouse: null };
     S.snap = null;
     S.guide = null;
     S.align = null;
     document.querySelectorAll('.tool').forEach((b) => b.classList.toggle('active', b.dataset.tool === id));
-    const t = TOOLS.find((x) => x.id === id);
-    $('#hint').textContent = t ? t.hint : '';
+    renderToolOpts();
     svg.style.cursor = id === 'select' ? 'default' : 'crosshair';
     req();
   }
@@ -325,7 +351,7 @@
     if (guides.length) S.align = guides.map((g) => ({ from: g.from, to: out, ax: g.ax }));
     return out;
   }
-  // Snapping for a point being drawn with the Outline tool.
+  // Snapping for a point being drawn with the Shape tool in polygon mode.
   function polyDrawSnap(w, e) {
     const pts = S.preview.pts;
     let sp = snapPoint(w, {}, e);
@@ -376,7 +402,7 @@
     if (e.button === 1 || e.button === 2 || S.space) { startPan(sx, sy); return; }
     if (e.button !== 0) return;
     if (S.tool === 'select') return selectDown(e, w, sx, sy);
-    if (S.tool === 'outline') return polyClick(e, w);
+    if (drawingPoly()) return polyClick(e, w);
     if (S.tool === 'shape') {
       const sp = snapPoint(w, {}, e);
       S.preview.rect = sp.p;
@@ -699,8 +725,8 @@
       S.snap = sp.kind === 'grid' || sp.kind === 'free' ? null : sp;
       S.preview.mouse = sp.p;
       req();
-    } else if (['outline', 'shape'].includes(S.tool)) {
-      const sp = S.tool === 'shape' ? snapPoint(w, {}, e) : polyDrawSnap(w, e);
+    } else if (S.tool === 'shape') {
+      const sp = drawingPoly() ? polyDrawSnap(w, e) : snapPoint(w, {}, e);
       S.snap = sp.kind === 'grid' || sp.kind === 'free' ? null : sp;
       S.preview.mouse = sp.p;
       req();
@@ -723,10 +749,10 @@
     S.preview.rect = null;
     let o;
     if (Math.abs(b.x - a.x) * S.view.k < 6 || Math.abs(b.y - a.y) * S.view.k < 6) {
-      o = M.create(P(), 'shape', { x: a.x, y: a.y });
+      o = M.create(P(), 'shape', { x: a.x, y: a.y, shape: S.shapeMode });
       moveObject(o, a, {});
     } else {
-      o = M.create(P(), 'shape', { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, yaw: 90, w: Math.abs(b.x - a.x), d: Math.abs(b.y - a.y) });
+      o = M.create(P(), 'shape', { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, yaw: 90, w: Math.abs(b.x - a.x), d: Math.abs(b.y - a.y), shape: S.shapeMode });
     }
     P().objects.push(o);
     commit();
@@ -738,7 +764,7 @@
   svg.addEventListener('pointercancel', endDrag);
   svg.addEventListener('pointerleave', () => { if (S.hover) { S.hover = null; req(); } });
   svg.addEventListener('dblclick', (e) => {
-    if (S.tool === 'outline' && S.preview.pts.length >= 3) closePoly();
+    if (drawingPoly() && S.preview.pts.length >= 3) closePoly();
   });
   svg.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -798,7 +824,7 @@
       else { setTool('select'); select(null); }
       return;
     }
-    if (e.key === 'Enter' && S.tool === 'outline') { closePoly(); return; }
+    if (e.key === 'Enter' && drawingPoly()) { closePoly(); return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelection(); return; }
     if (e.key.startsWith('Arrow')) {
       e.preventDefault();
@@ -812,7 +838,10 @@
     if (e.key === '\\') { toggleSide('objects'); return; }
     if (e.key === '|') { toggleSide('props'); return; }
     const t = TOOLS.find((x) => x.key === key);
-    if (t) setTool(t.id);
+    if (t && t.id === 'shape' && S.tool === 'shape') { // B again: next shape mode
+      const i = SHAPE_MODES.findIndex((m) => m.id === S.shapeMode);
+      setShapeMode(SHAPE_MODES[(i + 1) % SHAPE_MODES.length].id);
+    } else if (t) setTool(t.id);
   });
   document.addEventListener('keyup', (e) => {
     if (e.key === ' ') { S.space = false; svg.style.cursor = S.tool === 'select' ? 'default' : 'crosshair'; }

@@ -166,6 +166,16 @@ input[type=checkbox] { accent-color: var(--accent); margin: 0 6px 0 0; vertical-
 }
 #coords { font-variant-numeric: tabular-nums; min-width: 150px; color: #444; }
 #hint { overflow: hidden; text-overflow: ellipsis; }
+/* Shape tool modes: floating bar at the top centre of the drawing */
+#toolopts {
+  position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 2; display: flex;
+  border: 1px solid var(--border); border-radius: 4px; overflow: hidden; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.08);
+}
+#toolopts[hidden] { display: none; }
+#toolopts button { height: 28px; border: 0; border-left: 1px solid var(--border); background: #fff; color: #444; padding: 0 12px; cursor: pointer; }
+#toolopts button:first-child { border-left: 0; }
+#toolopts button:hover { background: #f3f3f3; }
+#toolopts button.on { background: var(--accent-soft); color: var(--accent); }
 
 @media (max-width: 1350px) {
   .tool { width: 42px; }
