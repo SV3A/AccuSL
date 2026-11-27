@@ -74,7 +74,8 @@
   function brickShape(ctx, x, y, w, h, r, wob, W, H) {
     const pts = [];
     const edge = (ax, ay, bx, by, nx, ny) => {
-      const n = Math.max(2, Math.round(Math.hypot(bx - ax, by - ay) / (wob * 6)));
+      // points about every 6 wobble widths along the edge (at least every 6 px, so no wobble cannot mean endless points)
+      const n = Math.max(2, Math.min(400, Math.round(Math.hypot(bx - ax, by - ay) / Math.max(6, wob * 6))));
       for (let k = 0; k < n; k++) {
         const t = k / n, d = (r() - 0.5) * wob * (r() < 0.12 ? 3 : 1); // occasional chip
         pts.push([ax + (bx - ax) * t + nx * d, ay + (by - ay) * t + ny * d]);
@@ -89,6 +90,9 @@
   }
   function brickWall(color, bagged, bag) {
     bag = Object.assign({}, SF.BAG, bag || {});
+    // stored values may be anything: keep each within its slider's range
+    const clamp = (v, lo, hi, d) => (Number.isFinite(+v) ? Math.max(lo, Math.min(hi, +v)) : d);
+    bag = { joint: clamp(bag.joint, 0, 0.5, SF.BAG.joint), flush: clamp(bag.flush, 0, 0.8, SF.BAG.flush), wobble: clamp(bag.wobble, 0, 1.5, SF.BAG.wobble) };
     const PX = 8, B = SF.BRICK, mw = B.w + B.joint, mh = B.h + B.joint, cols = 6, rows = 14;
     const W = Math.round(mw * cols * PX), H = Math.round(mh * rows * PX);
     const r = rnd(bagged ? 41 : 7), base = rgb(color);

@@ -185,9 +185,20 @@ function kelvinColor(k) {
 }
 // Lamp brightness: candela = lumen / 4π, scaled to this scene's (uncalibrated) light levels.
 const LAMP_SCALE = 0.015;
-const texCache = new Map();
+// Generated textures by finish and colour. Only those the current build uses are kept (pruneTextures):
+// every colour or bagging slider step makes new ones, ~15 MB each for bagged brick.
+const texCache = new Map(), texUsed = new Set();
+function pruneTextures() {
+  for (const [key, t] of texCache) {
+    if (texUsed.has(key)) continue;
+    t.map.dispose();
+    if (t.bump) t.bump.dispose();
+    texCache.delete(key);
+  }
+}
 function surfaceMat(kind, uvPerCm, extra, rotation) {
   const s = ST.finish[kind], key = kind + '|' + s.finish + '|' + s.color + '|' + (s.finish === 'bagged' ? JSON.stringify(s.bag || {}) : '');
+  texUsed.add(key);
   let t = texCache.get(key);
   if (!t) {
     const g = SF.generate(kind, s);
@@ -204,6 +215,7 @@ function surfaceMat(kind, uvPerCm, extra, rotation) {
   const prep = (tx) => {
     if (!tx) return null;
     const c = rotation ? tx.clone() : tx;
+    if (rotation) c.userData.ownClone = true; // disposed with its material (disposeRoot)
     c.repeat.set(1 / (t.g.size[0] * uvPerCm), 1 / (t.g.size[1] * uvPerCm));
     if (rotation) { c.rotation = rotation; c.needsUpdate = true; }
     return c;
@@ -256,7 +268,10 @@ function disposeRoot() {
   root.traverse((o) => {
     if (o.userData.label) labelsToRemove.push(o);
     if (o.geometry) o.geometry.dispose();
-    if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose());
+    if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => {
+      for (const tx of [m.map, m.bumpMap]) if (tx && tx.userData.ownClone) tx.dispose();
+      m.dispose();
+    });
   });
   for (const l of labelsToRemove) l.removeFromParent(); // removes its DOM element too
   root.clear();
@@ -270,6 +285,7 @@ function disposeRoot() {
 function build() {
   invalidate();
   disposeRoot();
+  texUsed.clear();
   const P = ST.project;
   if (!P) return;
   const V = P.room.vertices, H = P.room.height;
@@ -420,6 +436,7 @@ function build() {
   addWindowDaylight();
   placeSun();
   applyLighting();
+  pruneTextures();
 
   if (ST.first) { ST.first = false; setView(ST.view); }
   else if (ST.fp) placeEye(); // the listener may have moved
