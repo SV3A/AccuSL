@@ -1,0 +1,24 @@
+/* Room modes window (uses the simulation window's layout from sim.css) */
+#tab-resp, #tab-seat { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 0; min-height: 100%; }
+#rchart svg, #probechart svg { display: block; width: 100%; }
+#rchart, #seatmap { user-select: none; -webkit-user-select: none; }
+#t60wrap input, #hpin, #mapz, #seatz, #sf1, #sf2 { width: 58px; }
+#sfr { width: 200px; vertical-align: middle; }
+#sfval { display: inline-block; min-width: 52px; font-variant-numeric: tabular-nums; color: var(--text); }
+.sidehead { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 500; color: #444; margin-bottom: 8px; min-height: 26px; }
+.sidehead .ctl { font-weight: 400; }
+#modeplan canvas, #seatmap canvas { display: block; }
+#seatmap canvas { cursor: crosshair; }
+.seatctl { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; margin-bottom: 10px; }
+.ptab tr.mt-axial td:first-child { box-shadow: inset 3px 0 0 #d9480f; }
+.ptab tr.mt-tangential td:first-child { box-shadow: inset 3px 0 0 #1971c2; }
+.ptab tr.mt-oblique td:first-child { box-shadow: inset 3px 0 0 #adb5bd; }
+.ptab td.dim { color: var(--muted); }
+.bar { display: inline-block; height: 7px; background: #6557d2; opacity: .75; border-radius: 1px; vertical-align: 0; margin-right: 6px; }
+#modeinfo, #probeinfo { font-size: 12px; margin-top: 10px; line-height: 1.55; }
+#modeinfo b, #probeinfo b { font-weight: 500; }
+.tablewrap { max-height: 46vh; overflow: auto; border-top: 1px solid var(--line); }
+.tablewrap thead th { position: sticky; top: 0; background: #fff; }
+@media (max-width: 1000px) {
+  #tab-resp, #tab-seat { grid-template-columns: minmax(0, 1fr); }
+}
