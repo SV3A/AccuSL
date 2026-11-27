@@ -20,7 +20,7 @@
     // its front (u axis, width w) lies on the wall surface, its back (depth d) is the glass or the door leaf.
     // Doors have no recess; a window's recess is optional (recess: false puts the glass flush with the wall).
     opening: { label: 'Opening', def: { kind: 'window', w: 120, d: 20, h: 130, z: 90, yaw: 0, recess: true, open: false, swing: true, flip: false, absorber: false } },
-    shape: { label: 'Shape', def: { w: 60, d: 40, h: 50, z: 0, yaw: 90, shape: 'rect', color: 'gray', flip: false, absorber: false } },
+    shape: { label: 'Shape', def: { w: 60, d: 40, h: 50, z: 0, yaw: 90, shape: 'rect', color: 'gray', absorber: false } },
     dim: { label: 'Distance', def: {} },
     angle: { label: 'Angle', def: {} },
   };
@@ -38,9 +38,9 @@
       P('shape', 'Shape', '', 'select:rect,triangle'), P('absorber', 'Absorbs', '', 'bool'), P('sigma', 'Flow resistivity', 'Pa·s/m²'), P('gap', 'Air gap behind', 'cm')],
     cloud: [...pos, P('z', 'Bottom height', 'cm'), P('yaw', 'Rotation', '°'), P('w', 'Width', 'cm'), P('d', 'Depth', 'cm'), P('h', 'Thickness', 'cm'), P('absorber', 'Absorbs', '', 'bool'), P('sigma', 'Flow resistivity', 'Pa·s/m²'), P('gap', 'Air gap behind', 'cm')],
     rug: [...pos, P('yaw', 'Rotation', '°'), P('w', 'Width', 'cm'), P('d', 'Depth', 'cm'), P('h', 'Thickness', 'cm'), P('absorber', 'Absorbs', '', 'bool'), P('sigma', 'Flow resistivity', 'Pa·s/m²')],
-    shape: [P('shape', 'Outline', '', 'select:rect,ellipse,polygon,door'), P('color', 'Colour', '', 'select:gray,dark,wood,blue,green,red,purple,yellow'),
+    shape: [P('shape', 'Outline', '', 'select:rect,ellipse,polygon'), P('color', 'Colour', '', 'select:gray,dark,wood,blue,green,red,purple,yellow'),
       ...pos, P('z', 'Bottom height', 'cm'), P('yaw', 'Facing', '°'), P('w', 'Width', 'cm'), P('d', 'Depth', 'cm'), P('h', 'Height', 'cm'),
-      P('flip', 'Hinge on the other side', '', 'bool'), P('absorber', 'Absorbs (counts as treatment)', '', 'bool'), P('sigma', 'Flow resistivity', 'Pa·s/m²'), P('gap', 'Air gap behind', 'cm')],
+      P('absorber', 'Absorbs (counts as treatment)', '', 'bool'), P('sigma', 'Flow resistivity', 'Pa·s/m²'), P('gap', 'Air gap behind', 'cm')],
     box: [...pos, P('z', 'Bottom height', 'cm'), P('yaw', 'Facing', '°'), P('w', 'Width', 'cm'), P('d', 'Depth', 'cm'), P('h', 'Height', 'cm'), P('absorber', 'Absorbs', '', 'bool'), P('sigma', 'Flow resistivity', 'Pa·s/m²'), P('gap', 'Air gap behind', 'cm')],
     opening: [P('along', 'Position along wall (from its start)', 'cm'), P('w', 'Width', 'cm'), P('h', 'Height', 'cm'),
       P('z', 'Bottom height (sill)', 'cm'), P('recess', 'Recessed (glass set back from the wall surface)', '', 'bool'), P('d', 'Recess depth to the glass', 'cm'),
@@ -142,8 +142,8 @@
     ['Mixing console', 'rect', 'dark', 90, 50, 10, 75], ['Sofa', 'rect', 'blue', 200, 90, 85, 0], ['Armchair', 'rect', 'blue', 85, 85, 85, 0],
     ['Chair', 'ellipse', 'gray', 55, 55, 90, 0], ['Coffee table', 'rect', 'wood', 100, 60, 45, 0], ['Table', 'rect', 'wood', 160, 90, 75, 0],
     ['Bed', 'rect', 'purple', 160, 200, 50, 0], ['Bookshelf', 'rect', 'wood', 80, 30, 200, 0], ['Rack / cabinet', 'rect', 'gray', 60, 45, 60, 0],
-    ['Plant', 'ellipse', 'green', 40, 40, 120, 0], ['Lamp', 'ellipse', 'yellow', 30, 30, 160, 0], ['Door', 'door', 'wood', 90, 90, 210, 0],
-    ['Window', 'rect', 'blue', 120, 6, 130, 90], ['Radiator', 'rect', 'red', 100, 10, 60, 15],
+    ['Plant', 'ellipse', 'green', 40, 40, 120, 0], ['Lamp', 'ellipse', 'yellow', 30, 30, 160, 0],
+    ['Radiator', 'rect', 'red', 100, 10, 60, 15],
   ];
 
   M.footprint = (o) => {
@@ -161,16 +161,6 @@
         return out;
       }
       if (o.shape === 'polygon' && o.pts && o.pts.length >= 3) return o.pts.map((p) => M.local(o, p.u, p.v));
-      if (o.shape === 'door') {
-        // Hinge on the wall side; the leaf swings open into the room (+v) with radius w.
-        const s = o.flip ? -1 : 1;
-        const out = [M.local(o, -w * s, -d)];
-        for (let i = 0; i <= 12; i++) {
-          const a = (i / 12) * (Math.PI / 2);
-          out.push(M.local(o, -w * s + s * o.w * Math.cos(a), -d + o.w * Math.sin(a)));
-        }
-        return out;
-      }
     }
     if (o.type === 'listener') {
       const out = [];
@@ -302,6 +292,7 @@
         for (const k in M.TYPES.shape.def) if (o[k] === undefined) o[k] = M.TYPES.shape.def[k];
         o.shape = 'rect';
       }
+      if (o.type === 'shape' && o.shape === 'door') { o.shape = 'rect'; delete o.flip; } // the door shape became the Door tool
     }
     M.syncIds(project);
     return project;

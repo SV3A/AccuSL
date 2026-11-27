@@ -187,14 +187,7 @@
         return g.join('');
       }
       const dash = ob.type === 'cloud' ? ' stroke-dasharray="6 4"' : ob.type === 'rug' ? ' stroke-dasharray="3 3"' : '';
-      if (ob.type === 'shape' && ob.shape === 'door') {
-        // Swing area, leaf and arc
-        g.push(`<polygon points="${pts(fp)}" fill="${fill}" fill-opacity="0.5" stroke="none"/>`);
-        g.push(`<polyline points="${pts(fp.slice(1))}" fill="none" stroke="${stroke}" stroke-width="0.75" stroke-dasharray="4 3"/>`);
-        g.push(`<polyline points="${pts([fp[0], fp[fp.length - 1]])}" fill="none" stroke="${stroke}" stroke-width="2.5" stroke-linecap="round"/>`);
-      } else {
-        g.push(`<polygon points="${pts(fp)}" fill="${fill}" stroke="${stroke}" stroke-width="${ob.type === 'cloud' ? 1 : 0.75}"${dash}/>`);
-      }
+      g.push(`<polygon points="${pts(fp)}" fill="${fill}" stroke="${stroke}" stroke-width="${ob.type === 'cloud' ? 1 : 0.75}"${dash}/>`);
       if (ob.type === 'speaker') {
         const a = T(M.local(ob, -ob.w / 2, ob.d / 2)), b = T(M.local(ob, ob.w / 2, ob.d / 2));
         g.push(`<line x1="${f(a.x)}" y1="${f(a.y)}" x2="${f(b.x)}" y2="${f(b.y)}" stroke="${stroke}" stroke-width="2.5" stroke-linecap="round"/>`);
@@ -207,7 +200,7 @@
       }
       const sp = fp.map(T);
       const bb = G.bbox(sp);
-      if (ob.type === 'shape' && ob.shape !== 'door' && st.labels) {
+      if (ob.type === 'shape' && st.labels) {
         // Name inside the outline when it fits, otherwise above it.
         const fb = G.bbox(fp);
         const c = T(ob.shape === 'polygon' ? { x: (fb.x0 + fb.x1) / 2, y: (fb.y0 + fb.y1) / 2 } : ob);

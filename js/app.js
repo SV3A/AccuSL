@@ -40,7 +40,7 @@
     { id: 'rug', label: 'Rug', key: 'u', icon: ic('<rect x="3.5" y="7" width="21" height="14" fill="rgba(140,110,180,.1)" stroke="#9b8bbf" stroke-dasharray="2.4 2"/>'),
       hint: 'Click to place a rug (absorbs floor reflections).' },
     { id: 'shape', label: 'Shape', key: 'b', icon: ic('<rect x="4" y="7" width="13" height="10" fill="#efefef"/><ellipse cx="18.5" cy="17.5" rx="6" ry="5" fill="#e7eef8" stroke="#3d6aa3"/>'),
-      hint: 'Drag to draw a rectangle, or click for a default size. Pick a preset (screen, sofa, keyboard, door…) in the properties.' },
+      hint: 'Drag to draw a rectangle, or click for a default size. Pick a preset (screen, sofa, keyboard…) in the properties.' },
     { id: 'outline', label: 'Outline', key: 'o', icon: ic('<path d="M5 20 9 6l8 3 6-3-2 13-9 3z" fill="#efefef"/>'),
       hint: 'Click points to draw any outline. Click the first point, double-click or press Enter to finish. Shift: 45° steps. Esc cancels.' },
     { sep: true },
@@ -897,7 +897,6 @@
     c.x = q.x; c.y = q.y;
     c.yaw = G.normDeg(2 * l.yaw - o.yaw);
     if (c.pts) c.pts = c.pts.map((q) => ({ u: -q.u, v: q.v }));
-    if (c.type === 'shape' && c.shape === 'door') c.flip = !c.flip;
     c.name = mirroredName(o.name);
     P().objects.push(c);
     S.sel = c.id; S.rebuild = true;
@@ -1053,7 +1052,7 @@
       } else {
         const fields = (M.FIELDS[o.type] || []).filter((f) => (o.type === 'opening'
           ? (['open', 'swing', 'flip'].includes(f.k) ? o.kind === 'door' : f.k === 'recess' ? o.kind !== 'door' : f.k === 'd' ? o.kind !== 'door' && o.recess !== false : true)
-          : (f.k !== 'flip' || o.shape === 'door') && ((f.k !== 'sigma' && f.k !== 'gap') || o.absorber)));
+          : (f.k !== 'sigma' && f.k !== 'gap') || o.absorber));
         const nSpk = P().objects.filter((x) => x.type === 'speaker').length;
         const preset = o.type === 'shape'
           ? `<table class="kv"><tr><td class="l">Preset</td><td class="in" style="width:160px"><select data-preset><option value="">Choose…</option>${M.PRESETS.map((q, i) => `<option value="${i}">${R.esc(q[0])}</option>`).join('')}</select></td></tr></table>`
@@ -1191,7 +1190,6 @@
     if (o.type === 'shape') {
       if (k === 'shape') {
         if (val === 'polygon' && !(o.pts && o.pts.length >= 3)) o.pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => ({ u: (u * o.w) / 2, v: (v * o.d) / 2 }));
-        if (val === 'door') o.d = o.w;
         S.rebuild = true;
       }
       if ((k === 'w' || k === 'd') && val > 0) {
@@ -1199,7 +1197,6 @@
           const r = val / (o[k] || 1);
           o.pts = o.pts.map((q) => (k === 'w' ? { u: q.u * r, v: q.v } : { u: q.u, v: q.v * r }));
         }
-        if (o.shape === 'door') { o.w = val; o.d = val; return; }
       }
     }
     if (['w', 'd', 'h', 'r', 'hDisp', 'vDisp'].includes(k)) val = Math.max(k === 'hDisp' || k === 'vDisp' ? 1 : 0.1, val);

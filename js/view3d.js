@@ -392,7 +392,6 @@ function build() {
       color = c[1];
       extra = { material: { transparent: true, opacity: 0.85 }, edge: c[1] };
       if (o.color === 'blue') extra = { material: { transparent: true, opacity: 0.35, color: '#8fb6e0' }, edge: '#4a78a8', noShadow: true };
-      if (o.shape === 'door') { z1 = z0 + 1; extra = { material: { transparent: true, opacity: 0.35 }, noShadow: true }; }
     }
     if (o.type === 'cloud') extra = { material: { transparent: true, opacity: 0.75 } };
     if (o.type === 'rug') { z1 = Math.max(z1, z0 + 0.5); extra = { noShadow: true }; }
