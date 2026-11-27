@@ -566,6 +566,12 @@ function addWindowFrame(inf) {
     const hx = n === 1 ? x1 - sf / 2 : i % 2 ? x0 + sf / 2 : x1 - sf / 2;
     propMesh(grp, new THREE.BoxGeometry(1.2, 10, 1.6), mat('#8d8f91', { roughness: 0.35, metalness: 0.8 }), hx, (y0 + y1) / 2, 5.3);
   }
+  // Shadow copy of the frame (like the walls' copies): it stays when the frame is cut away with its wall, so
+  // the frame and glazing bars keep casting their shadow into the room. The visible frame then casts none.
+  const shade = grp.clone();
+  shade.traverse((m) => { if (m.isMesh) { m.material = shellMat; m.castShadow = true; m.receiveShadow = false; m.renderOrder = -1; } });
+  root.add(shade);
+  grp.traverse((m) => { if (m.isMesh) m.castShadow = false; });
   return grp;
 }
 
